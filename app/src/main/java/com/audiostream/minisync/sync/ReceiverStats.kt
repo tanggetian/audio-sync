@@ -1,0 +1,150 @@
+package com.audiostream.minisync.sync
+
+import com.audiostream.minisync.core.SequenceGapDetector
+
+/**
+ * 接收端统计（纯逻辑）：维护 1 秒窗口增量（用于上报 STATS）与累计值（用于 UI）。
+ *
+ * suggestedDelayMs = clamp(maxTransitMs + 90, 150, 500)
+ *   若窗口 lateFrames>0 或 underruns>0 → max(suggested, 当前D + 40)
+ *   否则若窗口 lossFrames>0 → max(suggested, 当前D + 20)
+ *   最终 clamp 到 150..500。
+ */
+class ReceiverStats(
+    private val minDelayMs: Int = 150,
+    private val maxDelayMs: Int = 500,
+) {
+    data class Window(
+        val maxTransitMs: Int,
+        val jitterMs: Int,
+        val lateFrames: Int,
+        val lossFrames: Int,
+        val underruns: Int,
+        val bufferedFrames: Int,
+        val suggestedDelayMs: Int,
+    )
+
+    data class Cumulative(
+        val lossFrames: Long,
+        val lateFrames: Long,
+        val underruns: Long,
+    )
+
+    private val gapDetector = SequenceGapDetector()
+
+    private var winMaxTransitMs = 0
+    private var winMinTransitMs = Int.MAX_VALUE
+    private var winHasTransit = false
+    private var winLate = 0
+    private var winLoss = 0
+    private var winUnderruns = 0
+    private var bufferedFrames = 0
+
+    private var cumLoss = 0L
+    private var cumLate = 0L
+    private var cumUnderruns = 0L
+
+    /** 记录音频 seq，按高水位检测缺口；返回新增缺失帧数并计入窗口/累计。 */
+    @Synchronized
+    fun onAudioSeq(seq: Long): Int {
+        val gap = gapDetector.onSeq(seq)
+        if (gap <= 0L) return 0
+        val g = gap.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        winLoss = saturatingAdd(winLoss, g)
+        cumLoss = saturatingAdd(cumLoss, gap)
+        return g
+    }
+
+    /** 记录一帧到达时的传输时延（毫秒，到达本地时刻 - 采集本地等价时刻）。 */
+    @Synchronized
+    fun onAudioArrived(transitMs: Long) {
+        val t = transitMs.coerceIn(0L, 0xFFFFL).toInt()
+        winHasTransit = true
+        if (t > winMaxTransitMs) winMaxTransitMs = t
+        if (t < winMinTransitMs) winMinTransitMs = t
+    }
+
+    @Synchronized
+    fun onLateFrames(count: Int) {
+        if (count <= 0) return
+        winLate = saturatingAdd(winLate, count)
+        cumLate = saturatingAdd(cumLate, count.toLong())
+    }
+
+    @Synchronized
+    fun onUnderruns(count: Int = 1) {
+        if (count <= 0) return
+        winUnderruns = saturatingAdd(winUnderruns, count)
+        cumUnderruns = saturatingAdd(cumUnderruns, count.toLong())
+    }
+
+    @Synchronized
+    fun setBufferedFrames(n: Int) {
+        bufferedFrames = n.coerceAtLeast(0)
+    }
+
+    /** 结算当前 1 秒窗口并重置窗口增量（累计值保留）。 */
+    @Synchronized
+    fun endWindow(currentDelayMs: Int): Window {
+        val maxTransit = if (winHasTransit) winMaxTransitMs else 0
+        val jitter = if (winHasTransit) (winMaxTransitMs - winMinTransitMs).coerceAtLeast(0) else 0
+        var suggested = (maxTransit + 90).coerceIn(minDelayMs, maxDelayMs)
+        if (winLate > 0 || winUnderruns > 0) {
+            suggested = maxOf(suggested, currentDelayMs + 40)
+        } else if (winLoss > 0) {
+            suggested = maxOf(suggested, currentDelayMs + 20)
+        }
+        suggested = suggested.coerceIn(minDelayMs, maxDelayMs)
+        val window = Window(
+            maxTransitMs = maxTransit,
+            jitterMs = jitter,
+            lateFrames = winLate,
+            lossFrames = winLoss,
+            underruns = winUnderruns,
+            bufferedFrames = bufferedFrames,
+            suggestedDelayMs = suggested,
+        )
+        winMaxTransitMs = 0
+        winMinTransitMs = Int.MAX_VALUE
+        winHasTransit = false
+        winLate = 0
+        winLoss = 0
+        winUnderruns = 0
+        return window
+    }
+
+    /**
+     * 延迟 D 变更后开启新的评估窗口：清空本窗口迟到/丢帧/欠载计数，避免旧 D 下的窗口事件
+     * 导致下一次 STATS 在新 D 上再次抬升。累计值与传输时延保留，持续丢包会在后续窗口重新计入。
+     */
+    @Synchronized
+    fun resetWindowCounters() {
+        winLate = 0
+        winLoss = 0
+        winUnderruns = 0
+    }
+
+    @Synchronized
+    fun cumulative(): Cumulative = Cumulative(cumLoss, cumLate, cumUnderruns)
+
+    @Synchronized
+    fun reset() {
+        gapDetector.reset()
+        winMaxTransitMs = 0
+        winMinTransitMs = Int.MAX_VALUE
+        winHasTransit = false
+        winLate = 0
+        winLoss = 0
+        winUnderruns = 0
+        bufferedFrames = 0
+        cumLoss = 0
+        cumLate = 0
+        cumUnderruns = 0
+    }
+
+    private fun saturatingAdd(a: Int, b: Int): Int =
+        if (b > Int.MAX_VALUE - a) Int.MAX_VALUE else a + b
+
+    private fun saturatingAdd(a: Long, b: Long): Long =
+        if (b > Long.MAX_VALUE - a) Long.MAX_VALUE else a + b
+}

@@ -1,0 +1,202 @@
+package com.audiostream.minisync
+
+import com.audiostream.minisync.sync.ReceiverStats
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ReceiverStatsTest {
+
+    @Test
+    fun suggestedDelay_baseFormula_clamped() {
+        val s = ReceiverStats()
+        s.onAudioArrived(80)
+        val w = s.endWindow(currentDelayMs = 160)
+        assertEquals(80, w.maxTransitMs)
+        assertEquals(0, w.jitterMs)
+        assertEquals(170, w.suggestedDelayMs)
+
+        s.onAudioArrived(10)
+        assertEquals(150, s.endWindow(160).suggestedDelayMs)
+
+        s.onAudioArrived(500)
+        assertEquals(500, s.endWindow(160).suggestedDelayMs)
+
+        // 无到达样本
+        val none = s.endWindow(160)
+        assertEquals(0, none.maxTransitMs)
+        assertEquals(0, none.jitterMs)
+        assertEquals(150, none.suggestedDelayMs)
+    }
+
+    @Test
+    fun jitter_isMaxDeviationFromWindowMin() {
+        val s = ReceiverStats()
+        s.onAudioArrived(20)
+        s.onAudioArrived(80)
+        s.onAudioArrived(50)
+        val w = s.endWindow(160)
+        assertEquals(80, w.maxTransitMs)
+        assertEquals(60, w.jitterMs)
+        assertEquals(170, w.suggestedDelayMs)
+    }
+
+    @Test
+    fun lateOrUnderrun_bumpsSuggestedAtLeast40ms() {
+        val s = ReceiverStats()
+        s.onAudioArrived(80)
+        s.onLateFrames(1)
+        s.setBufferedFrames(5)
+        val w = s.endWindow(currentDelayMs = 200)
+        assertEquals(1, w.lateFrames)
+        assertEquals(5, w.bufferedFrames)
+        assertEquals(240, w.suggestedDelayMs) // max(170, 200+40)
+
+        val s2 = ReceiverStats()
+        s2.onAudioArrived(80)
+        s2.onUnderruns(2)
+        val w2 = s2.endWindow(currentDelayMs = 300)
+        assertEquals(2, w2.underruns)
+        assertEquals(340, w2.suggestedDelayMs)
+
+        // 最终 clamp 500
+        val s3 = ReceiverStats()
+        s3.onAudioArrived(80)
+        s3.onLateFrames(1)
+        assertEquals(500, s3.endWindow(currentDelayMs = 480).suggestedDelayMs)
+    }
+
+    @Test
+    fun lossOnly_bumpsSuggestedAtLeast20ms() {
+        val s = ReceiverStats()
+        s.onAudioArrived(80)
+        s.onAudioSeq(0)
+        s.onAudioSeq(1)
+        s.onAudioSeq(4) // 缺 2 帧
+        val w = s.endWindow(currentDelayMs = 160)
+        assertEquals(2, w.lossFrames)
+        assertEquals(180, w.suggestedDelayMs) // max(170, 160+20)
+
+        // loss 优先级低于 late/underrun
+        val s2 = ReceiverStats()
+        s2.onAudioSeq(0)
+        s2.onAudioSeq(5)
+        s2.onLateFrames(1)
+        val w2 = s2.endWindow(currentDelayMs = 200)
+        assertEquals(4, w2.lossFrames)
+        assertEquals(1, w2.lateFrames)
+        assertEquals(240, w2.suggestedDelayMs)
+    }
+
+    @Test
+    fun lossDetection_highWaterMark_ignoresOutOfOrderAndDuplicates() {
+        val s = ReceiverStats()
+        assertEquals(0, s.onAudioSeq(0))
+        assertEquals(1, s.onAudioSeq(2)) // 缺 1
+        assertEquals(0, s.onAudioSeq(1)) // 乱序旧帧不倒退
+        assertEquals(0, s.onAudioSeq(2)) // 重复
+        assertEquals(2, s.onAudioSeq(5)) // 缺 3,4
+        assertEquals(0, s.onAudioSeq(6)) // 连续帧
+        val w = s.endWindow(160)
+        assertEquals(3, w.lossFrames) // 1 + 2
+        assertEquals(3L, s.cumulative().lossFrames)
+    }
+
+    @Test
+    fun windowResetsButCumulativePersists() {
+        val s = ReceiverStats()
+        s.onAudioArrived(100)
+        s.onLateFrames(2)
+        s.onUnderruns(1)
+        s.onAudioSeq(0)
+        s.onAudioSeq(3)
+        s.setBufferedFrames(8)
+        val w1 = s.endWindow(160)
+        assertEquals(2, w1.lateFrames)
+        assertEquals(1, w1.underruns)
+        assertEquals(2, w1.lossFrames)
+        assertEquals(8, w1.bufferedFrames)
+
+        // 第二个窗口无任何事件
+        val w2 = s.endWindow(160)
+        assertEquals(0, w2.maxTransitMs)
+        assertEquals(0, w2.jitterMs)
+        assertEquals(0, w2.lateFrames)
+        assertEquals(0, w2.underruns)
+        assertEquals(0, w2.lossFrames)
+        assertEquals(150, w2.suggestedDelayMs)
+
+        val cum = s.cumulative()
+        assertEquals(2L, cum.lateFrames)
+        assertEquals(1L, cum.underruns)
+        assertEquals(2L, cum.lossFrames)
+    }
+
+    @Test
+    fun negativeTransitClampsToZero() {
+        val s = ReceiverStats()
+        s.onAudioArrived(-50)
+        val w = s.endWindow(160)
+        assertEquals(0, w.maxTransitMs)
+        assertEquals(0, w.jitterMs)
+        assertEquals(150, w.suggestedDelayMs)
+    }
+
+    @Test
+    fun reset_clearsEverything() {
+        val s = ReceiverStats()
+        s.onAudioArrived(200)
+        s.onLateFrames(1)
+        s.onUnderruns(1)
+        s.onAudioSeq(0)
+        s.onAudioSeq(5)
+        s.setBufferedFrames(3)
+        s.endWindow(160)
+        s.reset()
+        val cum = s.cumulative()
+        assertEquals(0L, cum.lateFrames)
+        assertEquals(0L, cum.underruns)
+        assertEquals(0L, cum.lossFrames)
+        // seq 高水位也重置：新会话 seq=0 正常
+        assertEquals(0, s.onAudioSeq(0))
+        val w = s.endWindow(160)
+        assertEquals(0, w.lossFrames)
+        assertEquals(0, w.lateFrames)
+        assertEquals(0, w.underruns)
+    }
+
+    @Test
+    fun gapCap_boundsSingleHugeJumpAndDoesNotOverflow() {
+        val s = ReceiverStats()
+        assertEquals(0, s.onAudioSeq(0))
+        assertEquals(200, s.onAudioSeq(Int.MAX_VALUE.toLong() + 1000L))
+        val w = s.endWindow(160)
+        assertEquals(200, w.lossFrames)
+        assertEquals(200L, s.cumulative().lossFrames)
+        // 再次大跳变仍按封顶 200 计入，不会溢出为负
+        assertEquals(200, s.onAudioSeq(Int.MAX_VALUE.toLong() + 5000L))
+        assertEquals(400L, s.cumulative().lossFrames)
+    }
+
+    @Test
+    fun resetWindowCounters_clearsLateLossUnderrunsKeepsTransitAndCumulative() {
+        val s = ReceiverStats()
+        s.onAudioArrived(80)
+        s.onAudioSeq(0)
+        s.onAudioSeq(5) // 缺 4 帧
+        s.onLateFrames(2)
+        s.onUnderruns(1)
+        s.setBufferedFrames(6)
+        s.resetWindowCounters()
+        val w = s.endWindow(160)
+        assertEquals(0, w.lateFrames)
+        assertEquals(0, w.lossFrames)
+        assertEquals(0, w.underruns)
+        assertEquals(80, w.maxTransitMs)
+        assertEquals(6, w.bufferedFrames)
+        assertEquals(170, w.suggestedDelayMs) // 仅由 maxTransit 决定，不再被已清空事件抬高
+        val cum = s.cumulative()
+        assertEquals(2L, cum.lateFrames)
+        assertEquals(1L, cum.underruns)
+        assertEquals(4L, cum.lossFrames)
+    }
+}

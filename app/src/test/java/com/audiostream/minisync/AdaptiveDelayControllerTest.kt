@@ -1,0 +1,265 @@
+package com.audiostream.minisync
+
+import com.audiostream.minisync.sync.AdaptiveDelayController
+import com.audiostream.minisync.sync.AdaptiveDelayController.ReceiverReport
+import com.audiostream.minisync.sync.ReceiverStats
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdaptiveDelayControllerTest {
+
+    private fun report(
+        suggested: Int = 160,
+        late: Int = 0,
+        underruns: Int = 0,
+        loss: Int = 0,
+    ) = ReceiverReport(suggested, late, underruns, loss)
+
+    @Test
+    fun initialState_is160AndEpoch1() {
+        val c = AdaptiveDelayController()
+        assertEquals(160, c.delayMs)
+        assertEquals(1L, c.epoch)
+        assertEquals(160_000L, c.delayUs())
+        // 初始值越界被钳位
+        assertEquals(150, AdaptiveDelayController(initialDelayMs = 10).delayMs)
+        assertEquals(500, AdaptiveDelayController(initialDelayMs = 9999).delayMs)
+    }
+
+    @Test
+    fun cleanReportWithEqualSuggested_doesNothing() {
+        val c = AdaptiveDelayController()
+        val d = c.update(1_000_000L, listOf(report(suggested = 160)))
+        assertFalse(d.changed)
+        assertEquals(160, c.delayMs)
+        assertEquals(1L, c.epoch)
+    }
+
+    @Test
+    fun fastRise_stepsAtMost40msPerSecondUntilSatisfied() {
+        val c = AdaptiveDelayController()
+        var t = 1_000_000L
+        val r = listOf(report(suggested = 400))
+        val expected = listOf(200, 240, 280, 320, 360, 400)
+        for ((idx, exp) in expected.withIndex()) {
+            val d = c.update(t, r)
+            assertTrue("第 $idx 次应抬升", d.changed)
+            assertEquals(exp, d.delayMs)
+            assertEquals((idx + 2).toLong(), d.epoch)
+            t += 1_000_000L
+        }
+        // 已满足 needed=400 不再抬升
+        val d = c.update(t, r)
+        assertFalse(d.changed)
+        assertEquals(400, c.delayMs)
+        // epoch 严格递增
+        assertEquals(7L, c.epoch)
+    }
+
+    @Test
+    fun fastRise_smallNeededRisesOnlyToNeeded() {
+        val c = AdaptiveDelayController()
+        val d = c.update(1_000_000L, listOf(report(suggested = 175)))
+        assertTrue(d.changed)
+        assertEquals(175, d.delayMs)
+        assertEquals(2L, d.epoch)
+    }
+
+    @Test
+    fun fastRise_cappedAt500() {
+        val c = AdaptiveDelayController(initialDelayMs = 480)
+        val d = c.update(1_000_000L, listOf(report(suggested = 600)))
+        assertTrue(d.changed)
+        assertEquals(500, d.delayMs)
+        // 已在 500，不再变化
+        val d2 = c.update(2_000_000L, listOf(report(suggested = 600)))
+        assertFalse(d2.changed)
+        assertEquals(500, c.delayMs)
+    }
+
+    @Test
+    fun fastRise_rateLimitedToOnePerSecond() {
+        val c = AdaptiveDelayController()
+        val r = listOf(report(suggested = 400))
+        assertTrue(c.update(1_000_000L, r).changed)
+        assertEquals(200, c.delayMs)
+        // 0.5s 后再次调用：不抬升
+        assertFalse(c.update(1_500_000L, r).changed)
+        assertEquals(200, c.delayMs)
+        assertEquals(2L, c.epoch)
+        // 满 1s 后可再次抬升
+        assertTrue(c.update(2_000_000L, r).changed)
+        assertEquals(240, c.delayMs)
+        assertEquals(3L, c.epoch)
+    }
+
+    @Test
+    fun lateOrUnderrun_triggersAtLeast40msRise() {
+        val c = AdaptiveDelayController()
+        val d = c.update(1_000_000L, listOf(report(suggested = 160, late = 1)))
+        assertTrue(d.changed)
+        assertEquals(200, d.delayMs)
+    }
+
+    @Test
+    fun underrun_triggersRise() {
+        val c = AdaptiveDelayController()
+        val d = c.update(1_000_000L, listOf(report(suggested = 150, underruns = 2)))
+        assertEquals(200, d.delayMs)
+        assertTrue(d.changed)
+    }
+
+    @Test
+    fun lossOnly_triggers20msRise() {
+        val c = AdaptiveDelayController()
+        val d = c.update(1_000_000L, listOf(report(suggested = 160, loss = 3)))
+        assertTrue(d.changed)
+        assertEquals(180, d.delayMs)
+    }
+
+    @Test
+    fun worstReceiverAggregation() {
+        val c = AdaptiveDelayController()
+        val d = c.update(
+            1_000_000L,
+            listOf(report(suggested = 155), report(suggested = 240), report(suggested = 160)),
+        )
+        assertTrue(d.changed)
+        assertEquals(200, d.delayMs) // min(240, 160+40)
+        // 最差接收端 late 触发 D+40
+        val d2 = c.update(
+            2_000_000L,
+            listOf(report(suggested = 150), report(suggested = 150, late = 1)),
+        )
+        assertTrue(d2.changed)
+        assertEquals(240, d2.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_requires9sStable_clampsAtMin150() {
+        val c = AdaptiveDelayController()
+        val low = listOf(report(suggested = 100))
+        assertFalse(c.update(0L, low).changed)
+        assertFalse(c.update(8_999_999L, low).changed)
+        assertEquals(160, c.delayMs)
+        val d = c.update(9_000_000L, low)
+        assertTrue(d.changed)
+        assertEquals(150, d.delayMs) // max(150, 160-20)
+        assertEquals(2L, d.epoch)
+        // 已到下限：再等 9s 不变、不增 epoch
+        val d2 = c.update(18_000_000L, low)
+        assertFalse(d2.changed)
+        assertEquals(150, c.delayMs)
+        assertEquals(2L, c.epoch)
+    }
+
+    @Test
+    fun hysteresis_noDecreaseWhenSuggestedAboveFloorThreshold() {
+        // D=200 时阈值 = max(150, 200-60) = 150；suggested=151 不满足
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val r = listOf(report(suggested = 151))
+        assertFalse(c.update(0L, r).changed)
+        assertFalse(c.update(9_000_000L, r).changed)
+        assertEquals(200, c.delayMs)
+        // suggested=150 刚好满足（<=）
+        val r2 = listOf(report(suggested = 150))
+        assertFalse(c.update(10_000_000L, r2).changed)
+        val d = c.update(19_000_000L, r2)
+        assertTrue(d.changed)
+        assertEquals(180, d.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_reachesFloorWithRealReceiverStatsSuggestedRange() {
+        // 真实 ReceiverStats 干净窗口输出 suggested=150；从 D=160 应在 9s 后降到 150
+        val stats = ReceiverStats()
+        stats.onAudioArrived(20)
+        val w = stats.endWindow(160)
+        assertEquals(150, w.suggestedDelayMs)
+        val c = AdaptiveDelayController()
+        val rep = listOf(ReceiverReport(w.suggestedDelayMs, w.lateFrames, w.underruns, w.lossFrames))
+        assertFalse(c.update(0L, rep).changed)
+        assertFalse(c.update(8_999_999L, rep).changed)
+        val d = c.update(9_000_000L, rep)
+        assertTrue(d.changed)
+        assertEquals(150, d.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_from200_stepsDownBy20Every9s() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val r = listOf(report(suggested = 150))
+        assertFalse(c.update(0L, r).changed) // 首个低报告开始计时
+        assertTrue(c.update(9_000_000L, r).changed)
+        assertEquals(180, c.delayMs)
+        assertTrue(c.update(18_000_000L, r).changed)
+        assertEquals(160, c.delayMs)
+        assertTrue(c.update(27_000_000L, r).changed)
+        assertEquals(150, c.delayMs)
+    }
+
+    @Test
+    fun hysteresis_notLowEnoughOrDirtyResetsStableTimer() {
+        val c = AdaptiveDelayController()
+        val low = listOf(report(suggested = 100))
+        c.update(0L, low)
+        // 被晚/欠载/丢包打断：会触发快升
+        val d = c.update(5_000_000L, listOf(report(suggested = 150, late = 1)))
+        assertTrue(d.changed)
+        assertEquals(200, d.delayMs)
+        // 新 D=200，需要 suggested <= 140 才算低；140 连续 9s 才降
+        val low2 = listOf(report(suggested = 140))
+        assertFalse(c.update(6_000_000L, low2).changed)
+        assertFalse(c.update(14_999_999L, low2).changed)
+        val d2 = c.update(15_000_000L, low2)
+        assertTrue(d2.changed)
+        assertEquals(180, d2.delayMs)
+    }
+
+    @Test
+    fun stabilityReset_byEmptyReportsAndByNotLowReport() {
+        val c = AdaptiveDelayController()
+        val low = listOf(report(suggested = 100))
+        c.update(0L, low)
+        // 空报告重置稳定计时
+        assertFalse(c.update(5_000_000L, emptyList()).changed)
+        assertFalse(c.update(6_000_000L, low).changed)
+        assertFalse(c.update(14_000_000L, low).changed) // 距 6s 仅 8s
+        assertTrue(c.update(15_000_000L, low).changed)
+        assertEquals(150, c.delayMs)
+
+        // 中途 suggested 不够低 → 重置
+        val c2 = AdaptiveDelayController()
+        c2.update(0L, low)
+        c2.update(4_000_000L, listOf(report(suggested = 151)))
+        c2.update(5_000_000L, low)
+        assertFalse(c2.update(13_000_000L, low).changed)
+        assertTrue(c2.update(14_000_000L, low).changed)
+        assertEquals(150, c2.delayMs)
+    }
+
+    @Test
+    fun reportsEmpty_neverDecrease() {
+        val c = AdaptiveDelayController()
+        repeat(20) { i ->
+            assertFalse(c.update(i * 1_000_000L, emptyList()).changed)
+        }
+        assertEquals(160, c.delayMs)
+        assertEquals(1L, c.epoch)
+    }
+
+    @Test
+    fun reset_restoresInitialState() {
+        val c = AdaptiveDelayController()
+        c.update(1_000_000L, listOf(report(suggested = 400)))
+        assertEquals(200, c.delayMs)
+        c.reset()
+        assertEquals(160, c.delayMs)
+        assertEquals(1L, c.epoch)
+        // reset 后首次抬升不受旧 lastRise 影响
+        assertTrue(c.update(1_000_000L, listOf(report(suggested = 400))).changed)
+        assertEquals(200, c.delayMs)
+    }
+}

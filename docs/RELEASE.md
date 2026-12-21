@@ -1,0 +1,68 @@
+# 发布流程
+
+本项目使用本地 Git 管理版本，正式包使用 release keystore 签名。以下步骤在 PowerShell 中执行。
+
+## 1. 准备签名材料（只需一次）
+
+- keystore：`keystore/release.jks`（alias `audio-sync`）
+- 密码：`keystore/release-signing.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）
+
+两者都在 `.gitignore` 中，**必须离线备份**（建议放到独立加密介质）。丢失 keystore 或密码后，无法再发布与已安装版本同签名的升级包，只能让用户卸载重装。
+
+## 2. 提版本号
+
+编辑 `app/build.gradle.kts`：
+
+```kotlin
+defaultConfig {
+    versionCode = 5      // 必须大于已发布版本，否则无法覆盖安装
+    versionName = "1.0.1"
+}
+```
+
+同时更新 `README.md` 顶部的版本信息与 `CHANGELOG.md` 的对应条目。
+
+## 3. 构建与验证
+
+```powershell
+$env:JAVA_HOME='D:/tools/jdk/jdk-17.0.21+9'
+$env:ANDROID_HOME='D:/tools/androidsdk'
+$env:ANDROID_SDK_ROOT='D:/tools/androidsdk'
+Set-Location 'D:/ai工作区/音频同步'
+
+.\gradlew.bat --no-daemon :app:assembleRelease :app:compileDebugUnitTestKotlin
+powershell -NoProfile -ExecutionPolicy Bypass -File '.\scripts\run-tests.ps1' -NamesCsv 'ProtocolTest,DiscoveryTest,ClockSyncTest,PlaybackTimelineTest,JitterBufferTest,PlaybackSchedulerTest,ResamplerTest,AdaptiveDelayControllerTest,ReceiverStatsTest,SourceMonitorMathTest,EncoderPumpTest,PcmCodecTest,MultiReceiverLoopbackTest,ReceiverSessionTest,SourceSessionTest'
+.\gradlew.bat --no-daemon :app:lintDebug
+```
+
+## 4. 校验并归档 APK
+
+```powershell
+& 'D:/tools/androidsdk/build-tools/34.0.0/apksigner.bat' verify --print-certs 'app/build/outputs/apk/release/app-release.apk'
+& 'D:/tools/androidsdk/build-tools/34.0.0/aapt2.exe' dump badging 'app/build/outputs/apk/release/app-release.apk'
+Copy-Item -LiteralPath 'app/build/outputs/apk/release/app-release.apk' -Destination 'dist/音频同步-v1.0.1.apk' -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath 'dist/音频同步-v1.0.1.apk'
+```
+
+把文件大小与 SHA256 记入 `CHANGELOG.md`。
+
+## 5. 提交与打标签
+
+```powershell
+git add -A
+git commit -m "release: v1.0.1"
+git tag -a v1.0.1 -m "音频同步 v1.0.1"
+git log --oneline --decorate -5
+```
+
+## 6. 真机验收（发布前必做）
+
+- 覆盖安装：同签名升级路径（`adb install -r`）必须成功；换签名则需先卸载。
+- 发送端 + 接收端实际出声与同步、接管与音量键、停止后媒体音量恢复。
+- Android 13+ 通知权限、锁屏与后台运行、MediaProjection 授权流程。
+- 多接收端真实 Wi-Fi 与 30 分钟稳定性。
+
+## 7. 备注
+
+- `dist/`、`.archive/`、`keystore/`、`build/` 均不入库；APK 通过文件或网盘分发。
+- 暂未配置远程仓库；需要远程时执行 `git remote add origin <url>` 并 `git push -u origin main --tags`。
