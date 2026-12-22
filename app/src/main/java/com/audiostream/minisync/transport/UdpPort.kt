@@ -249,12 +249,13 @@ class UdpPort(private val bindPort: Int) {
 
     /** 退出当前已加入的组播组；使用加入时记录的同一网络接口，可重复调用。 */
     fun leaveMulticast() {
-        val s = socket ?: return
         val g = joinedGroup
         val p = joinedPort
         val nif = joinedInterface
         if (g == 0 || p <= 0) return
         try {
+            // socket 已关闭时无需调用 leaveGroup，直接进入 finally 复位本地成员状态
+            val s = socket ?: return
             val addr = InetSocketAddress(multicastGroupToAddress(g), p)
             synchronized(lock) {
                 if (nif != null) s.leaveGroup(addr, nif) else s.leaveGroup(addr, null)
@@ -262,6 +263,7 @@ class UdpPort(private val bindPort: Int) {
         } catch (t: Throwable) {
             AppLog.w(TAG, "退出组播组失败: ${t.message}")
         } finally {
+            // 无论退出成功、异常还是 socket 已关闭，都清零本地成员状态
             joinedGroup = 0
             joinedPort = 0
             joinedInterface = null
@@ -395,7 +397,7 @@ class UdpPort(private val bindPort: Int) {
          * 将 IPv4 四字节打包的组地址 Int 转为 [InetAddress]。
          * @param group `(a shl 24) or (b shl 16) or (c shl 8) or d`
          */
-        fun multicastGroupToAddress(group: Int): InetAddress = InetAddress.getByAddress(
+        internal fun multicastGroupToAddress(group: Int): InetAddress = InetAddress.getByAddress(
             byteArrayOf(
                 ((group ushr 24) and 0xFF).toByte(),
                 ((group ushr 16) and 0xFF).toByte(),
