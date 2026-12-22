@@ -20,9 +20,11 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.audiostream.minisync.MainActivity
 import com.audiostream.minisync.core.AppLog
+import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.SyncEngine
 import com.audiostream.minisync.core.SyncRole
 import com.audiostream.minisync.core.SyncStatus
+import com.audiostream.minisync.core.TransportPolicy
 import com.audiostream.minisync.transport.UdpPort
 import java.util.concurrent.Executors
 
@@ -124,8 +126,17 @@ class SyncService : Service() {
                 if (!promoteForeground(types, SyncRole.SOURCE, "正在启动…")) {
                     return START_NOT_STICKY
                 }
-                // 立即发布启动中状态：阻止重复启动/运行中切换角色，并让 UI 显示进度
-                SyncRuntime.publish(SyncStatus(role = SyncRole.SOURCE, running = true, stateText = "正在启动…"))
+                // 立即发布启动中状态：阻止重复启动/运行中切换角色，并让 UI 显示进度；
+                // 同时带上本次请求的音质档位与传输策略，避免启动期间 UI 选择器闪回默认值
+                SyncRuntime.publish(
+                    SyncStatus(
+                        role = SyncRole.SOURCE,
+                        running = true,
+                        stateText = "正在启动…",
+                        quality = AudioQuality.fromKey(intent.getStringExtra(EXTRA_QUALITY)),
+                        transportPolicy = TransportPolicy.fromKey(intent.getStringExtra(EXTRA_TRANSPORT_POLICY)),
+                    ),
+                )
                 submitWorker { handleStartSource(intent) }
             }
             ACTION_START_RECEIVER -> {
@@ -222,9 +233,12 @@ class SyncService : Service() {
         acquireLocks()
 
         val deviceName = intent.getStringExtra(EXTRA_DEVICE_NAME) ?: Build.MODEL ?: "Android"
+        // 读取本次请求的音质档位与传输策略；缺失或非法值由 fromKey 回退默认（标准 / 自动）
+        val quality = AudioQuality.fromKey(intent.getStringExtra(EXTRA_QUALITY))
+        val transportPolicy = TransportPolicy.fromKey(intent.getStringExtra(EXTRA_TRANSPORT_POLICY))
         val eng = SyncEngine(applicationContext)
         engine = eng
-        val ok = eng.startSource(proj, deviceName)
+        val ok = eng.startSource(proj, deviceName, quality, transportPolicy)
         if (!ok) {
             // 引擎已自行停止并发布失败状态，保留该状态供 UI 展示
             engine = null
@@ -526,15 +540,28 @@ class SyncService : Service() {
         const val EXTRA_HOST = "host"
         /** Intent 附加项：源端音频端口。 */
         const val EXTRA_PORT = "port"
+        /** Intent 附加项：源端音质档位（取 AudioQuality.name，缺失/非法回退默认档位）。 */
+        const val EXTRA_QUALITY = "quality"
+        /** Intent 附加项：源端传输策略（取 TransportPolicy.name，缺失/非法回退自动）。 */
+        const val EXTRA_TRANSPORT_POLICY = "transportPolicy"
 
         /** 构造启动发送端的 Intent 并通过 startForegroundService 拉起服务；启动失败返回 false。 */
-        fun startSource(context: Context, resultCode: Int, resultData: Intent, deviceName: String): Boolean {
+        fun startSource(
+            context: Context,
+            resultCode: Int,
+            resultData: Intent,
+            deviceName: String,
+            quality: AudioQuality = AudioQuality.DEFAULT,
+            transportPolicy: TransportPolicy = TransportPolicy.DEFAULT,
+        ): Boolean {
             return try {
                 val intent = Intent(context, SyncService::class.java)
                     .setAction(ACTION_START_SOURCE)
                     .putExtra(EXTRA_RESULT_CODE, resultCode)
                     .putExtra(EXTRA_RESULT_DATA, resultData)
                     .putExtra(EXTRA_DEVICE_NAME, deviceName)
+                    .putExtra(EXTRA_QUALITY, quality.name)
+                    .putExtra(EXTRA_TRANSPORT_POLICY, transportPolicy.name)
                 context.startForegroundService(intent)
                 true
             } catch (t: Throwable) {

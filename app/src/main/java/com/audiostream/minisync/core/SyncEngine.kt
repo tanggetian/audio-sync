@@ -56,6 +56,8 @@ class SyncEngine(private val context: Context) {
     @Volatile private var cachedLocalIp: String = ""
     /** 截断后的本机设备名，用于 BEACON 与发现展示。 */
     @Volatile private var deviceName: String = "Android"
+    /** 源端当前音质档位（供状态发布展示）；每次启动覆盖、停止时复位。 */
+    @Volatile private var sourceQuality: AudioQuality = AudioQuality.DEFAULT
 
     /** 控制循环线程（守护线程 "SyncControl"）。 */
     private var controlThread: Thread? = null
@@ -70,12 +72,21 @@ class SyncEngine(private val context: Context) {
      * 启动发送端会话：先停止既有会话，再依次启动 UDP 端口、发现端口、源端会话、编码管线、
      * 接管监控与系统音频采集，最后启动控制线程并发布初始状态。
      * 任一步失败都会通过 [failStart] 释放资源、发布“启动失败”状态并返回 false。
+     *
+     * @param quality 音质档位（决定编码器、码率与帧时长）
+     * @param transportPolicy 传输策略（自动/强制组播/强制单播）
      */
     @Synchronized
-    fun startSource(projection: MediaProjection, deviceName: String): Boolean {
+    fun startSource(
+        projection: MediaProjection,
+        deviceName: String,
+        quality: AudioQuality = AudioQuality.DEFAULT,
+        transportPolicy: TransportPolicy = TransportPolicy.DEFAULT,
+    ): Boolean {
         // @Synchronized 保证与 stop/startReceiver 互斥，先回收可能存在的旧会话
         stopInternal()
         role = SyncRole.SOURCE
+        sourceQuality = quality
         captureError = ""
         cachedLocalIp = detectLocalIp()
         // 设备名按 BEACON 名称上限截断，空名时回退到机型或 "Android"
@@ -99,13 +110,21 @@ class SyncEngine(private val context: Context) {
             AppLog.w(TAG, "发现端口 ${UdpPort.DISCOVERY_PORT} 绑定失败，自动发现不可用（不影响手动连接）")
         }
 
-        // 注入单调时钟与 UDP 发送函数：SourceSession 不直接持有传输细节，便于纯逻辑单测
+        // 注入单调时钟与 UDP 发送函数：SourceSession 不直接持有传输细节，便于纯逻辑单测；
+        // 同时传入音质档位与传输策略，组播探测包通过 udp.sendMulticast 发送
         val session = SourceSession(
             sessionId = SourceSession.newSessionId(),
             deviceName = this.deviceName,
             clock = { MonotonicClock.nowUs() },
             send = { data, target -> udp.sendTo(data, data.size, target) },
+            quality = quality,
+            transportPolicy = transportPolicy,
+            sendMulticast = { data -> udp.sendMulticast(data, data.size) },
         )
+        // 非强制单播策略：预先配置组播目标地址，供会话发送组播探测与组播音频
+        if (transportPolicy != TransportPolicy.UNICAST) {
+            udp.setMulticastAddress(session.multicastGroupId(), session.multicastPort())
+        }
         sourceSession = session
         // 发送目标与收包回调都通过 lambda 动态读取当前会话引用，避免会话替换后仍发往旧目标
         udp.fanoutTargets = { sourceSession?.activeTargets() ?: emptyList() }
@@ -116,8 +135,10 @@ class SyncEngine(private val context: Context) {
             if (pkt?.type == PacketType.PROBE) replyBeacon(from)
         }
 
-        // 编码管线：48kHz 双声道，按 20ms 帧采集编码后交给 UDP 扇出
-        val pipeline = SourcePipeline(session, udp, AudioCodec.Format(48_000, 2, 256_000, 20))
+        // 编码管线：48kHz 双声道，码率按音质档位构造（无损档 1536kbps，PCM 子帧 5ms；
+        // 其余档位优先 Opus 并按档位码率编码，失败回退 ADPCM），按 20ms 采集帧编码后交给 UDP 扇出
+        val sourceFormat = AudioCodec.Format(48_000, 2, quality.bitrateKbps * 1000, 20)
+        val pipeline = SourcePipeline(session, udp, sourceFormat, quality)
         sourcePipeline = pipeline
         if (!pipeline.start()) {
             return failStart(SyncRole.SOURCE, "编码管线启动失败")
@@ -220,6 +241,11 @@ class SyncEngine(private val context: Context) {
             send = { data, target -> udp.sendTo(data, data.size, target) },
             clock = { MonotonicClock.nowUs() },
             preferredDelayMs = 0,
+            // 组播控制回调：在 ReceiverSession 监视器内触发，只做轻量 UDP 组播加入/离开，
+            // 不回调 ReceiverSession 也不获取 SyncEngine 锁，避免锁顺序反转
+            onMulticastControl = { join, group, groupPort ->
+                if (join) udp.joinMulticast(group, groupPort) else udp.leaveMulticast()
+            },
         )
         receiverSession = session
         playbackError = ""
@@ -304,6 +330,7 @@ class SyncEngine(private val context: Context) {
         discoveryPort = null
         try { disc?.stop() } catch (t: Throwable) { AppLog.w(TAG, "停止发现端口异常：${t.message}") }
         sourceSession = null
+        sourceQuality = AudioQuality.DEFAULT
         playbackError = ""
         captureError = ""
     }
@@ -335,7 +362,10 @@ class SyncEngine(private val context: Context) {
                 val now = MonotonicClock.nowUs()
                 if (role == SyncRole.SOURCE) {
                     // 源端：驱动会话超时/统计/自适应延迟等定时逻辑，并周期性广播 BEACON
-                    sourceSession?.onTick(now)
+                    val ses = sourceSession
+                    ses?.onTick(now)
+                    // 将会话当前传输方式同步到 UDP 发送线程；onTick 内可能完成组播探测/回退切换，紧随其后生效
+                    if (ses != null) udpPort?.setAudioTransport(ses.transportMode())
                     if (now - lastBeaconUs >= 1_000_000L) {
                         lastBeaconUs = now
                         broadcastBeacon(now)
@@ -412,12 +442,18 @@ class SyncEngine(private val context: Context) {
         ).encode()
     }
 
+    /** 将 IPv4 主机序 int 组地址格式化为 "a.b.c.d" 字符串；未派生（0）时返回空串。 */
+    private fun formatMulticastGroup(group: Int): String =
+        if (group == 0) "" else UdpPort.multicastGroupToAddress(group).hostAddress ?: ""
+
     /** 汇总源端会话快照、编码管线、接管监控与 UDP 丢包计数，发布最新状态到 SyncRuntime。 */
     private fun publishSourceStatus() {
         val ses = sourceSession ?: return
         val snap = ses.snapshot()
         val pipe = sourcePipeline
         val mon = sourceMonitor
+        // 非强制单播策略且已派生组播组时才对外展示组播地址
+        val showMulticast = snap.transportPolicy != TransportPolicy.UNICAST && snap.multicastGroup != 0
         SyncRuntime.publish(
             SyncStatus(
                 role = SyncRole.SOURCE,
@@ -434,6 +470,27 @@ class SyncEngine(private val context: Context) {
                 localIp = cachedLocalIp,
                 e2eLatencyMs = snap.delayMs.toLong(),
                 isAdpcm = pipe?.isAdpcm ?: false,
+                quality = sourceQuality,
+                // 优先取编码管线实际帧时长（PCM 5ms / 其余 20ms），管线未就绪时回退会话快照
+                frameDurationMs = pipe?.frameDurationMs ?: snap.frameDurationMs,
+                isPcm = pipe?.isPcm ?: (snap.audioFormat == HelloAckPayload.FORMAT_PCM),
+                transportPolicy = snap.transportPolicy,
+                transportMode = snap.transportMode,
+                transportFallback = snap.transportFallback,
+                multicastGroup = if (showMulticast) formatMulticastGroup(snap.multicastGroup) else "",
+                multicastPort = if (snap.transportPolicy != TransportPolicy.UNICAST) snap.multicastPort else 0,
+                peers = snap.peers.map { p ->
+                    SyncStatus.PeerStatus(
+                        peerId = p.peerId,
+                        address = "${p.address.address?.hostAddress ?: ""}:${p.address.port}",
+                        rttMs = p.rttMs,
+                        lossFrames = p.lossFrames,
+                        lateFrames = p.lateFrames,
+                        bufferedFrames = p.bufferedFrames,
+                        multicastRxFrames = p.multicastRxFrames,
+                        mcastConfirmed = p.mcastConfirmed,
+                    )
+                },
             ),
         )
     }
@@ -450,6 +507,15 @@ class SyncEngine(private val context: Context) {
         } else {
             snap.state.displayName
         }
+        // 源端 HELLO_ACK 只传格式/帧时长/码率、不传档位枚举：接收端按 PCM 标记与码率尽力推断档位（仅展示用）
+        val quality = if (snap.isPcm) {
+            AudioQuality.LOSSLESS
+        } else {
+            AudioQuality.entries.firstOrNull { !it.isPcm && it.bitrateKbps == snap.bitrateKbps }
+                ?: AudioQuality.DEFAULT
+        }
+        // 非强制单播策略且协商到组播组时才对外展示组播地址
+        val showMulticast = snap.transportPolicy != TransportPolicy.UNICAST && snap.multicastGroup != 0
         SyncRuntime.publish(
             SyncStatus(
                 role = SyncRole.RECEIVER,
@@ -457,8 +523,8 @@ class SyncEngine(private val context: Context) {
                 stateText = stateText,
                 message = playbackError,
                 delayMs = snap.delayMs,
-                bitrateKbps = if (snap.isAdpcm) 384 else 256,
-                codecName = if (snap.isAdpcm) "ADPCM" else "Opus",
+                bitrateKbps = if (snap.bitrateKbps > 0) snap.bitrateKbps else if (snap.isAdpcm) 384 else 256,
+                codecName = ses.codecName(),
                 localIp = cachedLocalIp,
                 rttMs = snap.rttMs,
                 bufferedFrames = snap.bufferedFrames,
@@ -471,6 +537,15 @@ class SyncEngine(private val context: Context) {
                 underruns = snap.underruns,
                 suggestedDelayMs = snap.lastSuggestedDelayMs,
                 isAdpcm = snap.isAdpcm,
+                quality = quality,
+                frameDurationMs = snap.frameDurationMs,
+                isPcm = snap.isPcm,
+                transportPolicy = snap.transportPolicy,
+                transportMode = snap.transportMode,
+                // 接收端快照没有组播回退标志（回退由源端统计），此处固定 false
+                transportFallback = false,
+                multicastGroup = if (showMulticast) formatMulticastGroup(snap.multicastGroup) else "",
+                multicastPort = if (snap.transportPolicy != TransportPolicy.UNICAST) snap.multicastPort else 0,
             ),
         )
     }
