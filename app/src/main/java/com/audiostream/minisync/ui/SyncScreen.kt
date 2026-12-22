@@ -35,9 +35,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.audiostream.minisync.BuildConfig
+import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.DiscoveredSource
 import com.audiostream.minisync.core.SyncRole
 import com.audiostream.minisync.core.SyncStatus
+import com.audiostream.minisync.core.TransportMode
+import com.audiostream.minisync.core.TransportPolicy
 
 /**
  * 应用主屏：收集 ViewModel 状态流并纵向排布角色卡片、错误提示、当前角色功能区和保活卡片。
@@ -61,6 +64,8 @@ fun SyncScreen(
     // 订阅 ViewModel 状态流并转为 Compose 状态，任一状态变化触发重组
     val status by viewModel.status.collectAsState()
     val role by viewModel.role.collectAsState()
+    val quality by viewModel.quality.collectAsState()
+    val transportPolicy by viewModel.transportPolicy.collectAsState()
     val sources by viewModel.sources.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
     val manualAddress by viewModel.manualAddress.collectAsState()
@@ -117,12 +122,18 @@ fun SyncScreen(
         if (role == SyncRole.SOURCE) {
             SourceSection(
                 status = status,
+                quality = quality,
+                transportPolicy = transportPolicy,
                 hasRecordAudio = hasRecordAudio,
+                onQualitySelected = viewModel::selectQuality,
+                onTransportSelected = viewModel::selectTransportPolicy,
                 onStart = onStartSource,
                 onStop = viewModel::stop,
                 onRequestPermissions = onRequestPermissions,
                 onOpenAppSettings = onOpenAppSettings,
             )
+            // 发送端活跃接收端列表：展示各接收端地址、网络指标与组播状态
+            PeerListCard(status.peers)
         } else {
             ReceiverSection(
                 status = status,
@@ -220,7 +231,11 @@ private fun RoleButton(
 @Composable
 private fun SourceSection(
     status: SyncStatus,
+    quality: AudioQuality,
+    transportPolicy: TransportPolicy,
     hasRecordAudio: Boolean,
+    onQualitySelected: (AudioQuality) -> Unit,
+    onTransportSelected: (TransportPolicy) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onRequestPermissions: () -> Unit,
@@ -233,16 +248,66 @@ private fun SourceSection(
             MetricRow("状态", status.stateText)
             // 本机发声接管状态（等待/验证/已接管或失败原因，由 SourceMonitor 上报）
             MetricRow("本机发声接管", status.takeoverStatus.ifBlank { "—" })
-            // 发送端关键指标：当前同步延迟、实际编码格式/码率与发送/丢帧计数
+            // 发送端关键指标：当前音质、同步延迟、实际编码/帧时长、传输方式与发送/丢帧计数
+            MetricRow("当前音质", status.quality.displayName)
             MetricRow("当前延迟 D", "${status.delayMs} ms")
-            MetricRow(
-                "编码",
-                if (status.codecName.isBlank()) "—" else "${status.codecName} ${status.bitrateKbps} kbps",
-            )
+            MetricRow("编码/码率", encodeText(status))
+            MetricRow("传输方式", sourceTransportText(status))
             MetricRow("已发送帧", status.sentFrames.toString())
             MetricRow("丢帧", status.droppedFrames.toString())
             // 有局域网地址时展示本机 IP，便于接收端手动连接
             if (status.localIp.isNotBlank()) MetricRow("本机 IP", status.localIp)
+            // 发送设置：音质档位与传输策略，会话级生效；运行中禁用并给出提示
+            Spacer(Modifier.height(8.dp))
+            Text("音质", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
+            // 4 个档位按两行两列排布，窄屏下按钮文字不拥挤
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (rowItems in AudioQuality.entries.chunked(2)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (q in rowItems) {
+                            RoleButton(
+                                label = "${q.displayName} ${q.bitrateKbps}k",
+                                selected = q == quality,
+                                enabled = !status.running,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onQualitySelected(q) },
+                            )
+                        }
+                        // 末尾不足两项时补空位，保持与上一行等宽对齐
+                        if (rowItems.size < 2) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("传输方式", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (p in TransportPolicy.entries) {
+                    RoleButton(
+                        label = p.displayName,
+                        selected = p == transportPolicy,
+                        enabled = !status.running,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onTransportSelected(p) },
+                    )
+                }
+            }
+            // 运行中禁止修改发送设置，给出与 ViewModel 一致的提示
+            if (status.running) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "会话运行中不可修改，请停止后再改（下次会话生效）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             // 会话附加信息/错误提示（权限、编码回退等）
             if (status.message.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -437,13 +502,108 @@ private fun ReceiverSection(
             MetricRow("迟到帧", status.lateFrames.toString())
             MetricRow("丢包", status.lossFrames.toString())
             MetricRow("欠载", status.underruns.toString())
+            // 接收到的音质/编码与当前传输方式（仅展示，由源端会话协商决定）
+            MetricRow("当前音质", status.quality.displayName)
+            MetricRow("编码/码率", encodeText(status))
             MetricRow(
-                "编码",
-                if (status.codecName.isBlank()) "—" else "${status.codecName} ${status.bitrateKbps} kbps",
+                "传输方式",
+                if (status.transportMode == TransportMode.MULTICAST) "组播" else "单播",
             )
             // 本机 IP（便于两端核对是否处于同一网段）
             if (status.localIp.isNotBlank()) MetricRow("本机 IP", status.localIp)
         }
+    }
+}
+
+/**
+ * 发送端接收端列表卡片：展示各活跃接收端的地址、RTT/丢帧/迟到/缓冲与组播状态。
+ * 无接收端时给出空状态提示；窄屏下每项分多行展示，避免文字溢出。
+ */
+@Composable
+private fun PeerListCard(peers: List<SyncStatus.PeerStatus>) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = "接收端列表（${peers.size}）",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (peers.isEmpty()) {
+                Text(
+                    text = "暂无接收端",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (peer in peers) {
+                        // 每个接收端一块独立底色，首行展示编号与地址，其余两行展示指标与组播状态
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "#${peer.peerId}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = peer.address.ifBlank { "—" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "RTT ${peer.rttMs}ms · 丢帧 ${peer.lossFrames} · 迟到 ${peer.lateFrames} · 缓冲 ${peer.bufferedFrames}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = if (peer.mcastConfirmed) {
+                                        "组播已确认 · 组播帧 ${peer.multicastRxFrames}"
+                                    } else {
+                                        "组播未确认 · 组播帧 ${peer.multicastRxFrames}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 拼接编码/码率/单帧时长展示文案；编码名为空时用「—」占位。 */
+private fun encodeText(status: SyncStatus): String {
+    return (status.codecName.ifBlank { "—" }) + " · " + status.bitrateKbps + " kbps · " + status.frameDurationMs + "ms"
+}
+
+/** 发送端传输方式展示文案：区分强制单播、组播、自动回退与自动探测中，组播时附带组地址与端口。 */
+private fun sourceTransportText(status: SyncStatus): String {
+    val mode = when {
+        status.transportPolicy == TransportPolicy.UNICAST -> "单播"
+        status.transportMode == TransportMode.MULTICAST -> "组播"
+        status.transportFallback -> "单播（自动回退）"
+        else -> "单播（自动探测中）"
+    }
+    // 仅在实际使用组播且组地址有效时追加组播端点，便于排查网络问题
+    return if (status.transportMode == TransportMode.MULTICAST && status.multicastGroup.isNotBlank()) {
+        "$mode ${status.multicastGroup}:${status.multicastPort}"
+    } else {
+        mode
     }
 }
 

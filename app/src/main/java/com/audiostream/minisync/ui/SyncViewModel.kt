@@ -9,11 +9,13 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiostream.minisync.core.AppLog
+import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.DiscoveredSource
 import com.audiostream.minisync.core.DiscoveryCodec
 import com.audiostream.minisync.core.MonotonicClock
 import com.audiostream.minisync.core.SyncRole
 import com.audiostream.minisync.core.SyncStatus
+import com.audiostream.minisync.core.TransportPolicy
 import com.audiostream.minisync.service.SyncRuntime
 import com.audiostream.minisync.service.SyncService
 import com.audiostream.minisync.takeover.LocalMonitorStatus
@@ -38,6 +40,14 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     // 当前角色：首次进入从偏好恢复；私有可变流 + 只读公开流
     private val _role = MutableStateFlow(loadRole())
     val role: StateFlow<SyncRole> = _role
+
+    // 音质档位：首次进入从偏好恢复（缺失/非法回退默认标准档）
+    private val _quality = MutableStateFlow(AudioQuality.fromKey(prefs.getString(KEY_QUALITY, null)))
+    val quality: StateFlow<AudioQuality> = _quality
+
+    // 传输策略：首次进入从偏好恢复（缺失/非法回退自动）
+    private val _transportPolicy = MutableStateFlow(TransportPolicy.fromKey(prefs.getString(KEY_TRANSPORT_POLICY, null)))
+    val transportPolicy: StateFlow<TransportPolicy> = _transportPolicy
 
     // 自动发现到的源端列表（仅接收端、未运行且界面在前台时更新）
     private val _sources = MutableStateFlow<List<DiscoveredSource>>(emptyList())
@@ -106,6 +116,30 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         if (_role.value == r) return
         _role.value = r
         prefs.edit().putString(KEY_ROLE, r.name).apply()
+        _message.value = ""
+    }
+
+    /** 切换音质档位并持久化；会话运行中禁止修改，重复选择当前档位直接忽略。 */
+    fun selectQuality(q: AudioQuality) {
+        if (SyncRuntime.status.value.running) {
+            _message.value = "会话运行中不可修改，请停止后再改（下次会话生效）"
+            return
+        }
+        if (_quality.value == q) return
+        _quality.value = q
+        prefs.edit().putString(KEY_QUALITY, q.name).apply()
+        _message.value = ""
+    }
+
+    /** 切换传输策略并持久化；会话运行中禁止修改，重复选择当前策略直接忽略。 */
+    fun selectTransportPolicy(p: TransportPolicy) {
+        if (SyncRuntime.status.value.running) {
+            _message.value = "会话运行中不可修改，请停止后再改（下次会话生效）"
+            return
+        }
+        if (_transportPolicy.value == p) return
+        _transportPolicy.value = p
+        prefs.edit().putString(KEY_TRANSPORT_POLICY, p.name).apply()
         _message.value = ""
     }
 
@@ -245,7 +279,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     fun startSource(resultCode: Int, data: Intent) {
         if (SyncRuntime.status.value.running) return
         _message.value = ""
-        if (!SyncService.startSource(app, resultCode, data, deviceName())) {
+        if (!SyncService.startSource(app, resultCode, data, deviceName(), _quality.value, _transportPolicy.value)) {
             _message.value = "启动发送端服务失败"
         }
     }
@@ -294,5 +328,9 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         private const val PREFS_UI = "minisync_ui"
         /** 保存所选角色的偏好键。 */
         private const val KEY_ROLE = "role"
+        /** 保存音质档位的偏好键。 */
+        private const val KEY_QUALITY = "quality_tier"
+        /** 保存传输策略的偏好键。 */
+        private const val KEY_TRANSPORT_POLICY = "transport_policy"
     }
 }
