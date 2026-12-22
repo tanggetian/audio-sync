@@ -4,7 +4,9 @@ import com.audiostream.minisync.codec.AdpcmAudioCodec
 import com.audiostream.minisync.codec.AudioCodec
 import com.audiostream.minisync.codec.EncoderPump
 import com.audiostream.minisync.codec.OpusEncoder
+import com.audiostream.minisync.codec.RawPcmCodec
 import com.audiostream.minisync.core.AppLog
+import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.Protocol
 import com.audiostream.minisync.core.SourceSession
 import com.audiostream.minisync.transport.UdpPort
@@ -12,15 +14,17 @@ import com.audiostream.minisync.transport.UdpPort
 /**
  * 源端音频管线：采集帧 → 有界队列(16) → 编码线程(2ms 循环) → EncoderPump → AUDIO 包 fanout。
  *
- * - 编码器优先 Opus(256kbps)，初始化失败自动回退 ADPCM；
+ * - 音质档位由 quality 指定：无损档使用 RawPcmCodec（5ms/960B 子帧，采集帧拆 4 帧），
+ *   其余档位优先 Opus（20ms 帧，码率取档位 opusBitrateBps），初始化失败自动回退 ADPCM；
  * - 输入槽不可用时保留当前帧重试，绝不丢帧；
- * - 运行中编码器 broken 时释放重建一次，再失败切 ADPCM；
- * - 输出帧序号由本管线递增（每会话从 0），flags bit0 标记 ADPCM。
+ * - 运行中编码器 broken 时释放重建一次，再失败切 ADPCM（PCM 直通不会 broken）；
+ * - 输出帧序号由本管线递增（每会话从 0），flags bit1 标记 PCM、bit0 标记 ADPCM。
  */
 class SourcePipeline(
     private val session: SourceSession,
     private val udpPort: UdpPort,
     private val format: AudioCodec.Format = DEFAULT_FORMAT,
+    private val quality: AudioQuality = AudioQuality.DEFAULT,
 ) {
     /** 采集帧拷贝及其采集时间戳（用于封装音频包时间轴）。 */
     private class CapturedFrame(val data: ByteArray, val size: Int, val captureTsUs: Long)
@@ -52,6 +56,12 @@ class SourcePipeline(
         private set
     // 当前编码器是否为 ADPCM（决定 AUDIO 包 flags 标记）
     @Volatile var isAdpcm: Boolean = false
+        private set
+    // 当前编码器输出是否为无损 PCM 直通（决定 AUDIO 包 FLAG_PCM 标记）
+    @Volatile var isPcm: Boolean = false
+        private set
+    // 当前编码器单帧输出时长（ms）：PCM 直通 5ms，Opus/ADPCM 20ms
+    @Volatile var frameDurationMs: Int = 20
         private set
     // 成功入队发送的编码帧数
     @Volatile var encodedFrames: Long = 0L
@@ -101,9 +111,20 @@ class SourcePipeline(
         return true
     }
 
-    /** 优先创建 Opus 编码器；初始化失败则释放并回退到 ADPCM，同时累加回退计数。 */
+    /** 按音质档位生成 Opus 编码格式：请求码率取档位 opusBitrateBps（缺省沿用 format.bitrate），帧长固定 20ms。 */
+    private fun opusFormat(): AudioCodec.Format =
+        format.copy(bitrate = quality.opusBitrateBps ?: format.bitrate, frameDurationMs = 20)
+
+    /** 按音质档位创建初始编码器：无损档直通 PCM；否则优先 Opus，初始化失败则释放并回退到 ADPCM。 */
     private fun createInitialEncoder(): AudioCodec {
-        val opus = OpusEncoder(format)
+        if (quality.isPcm) {
+            // 无损档：RawPcmCodec 每次产出 5ms/960B 子帧，码率按档位展示（1536kbps）
+            val raw = RawPcmCodec(format.copy(bitrate = quality.bitrateKbps * 1000, frameDurationMs = 5))
+            raw.init()
+            applyEncoderInfo(raw)
+            return raw
+        }
+        val opus = OpusEncoder(opusFormat())
         if (opus.init()) {
             applyEncoderInfo(opus)
             return opus
@@ -117,24 +138,56 @@ class SourcePipeline(
         return adpcm
     }
 
-    /** 按编码器实际类型刷新对外展示的编码名、码率与 ADPCM 标记。 */
+    /** 按编码器实际类型刷新对外展示的编码名、码率、帧时长与 PCM/ADPCM 标记。 */
     private fun applyEncoderInfo(enc: AudioCodec) {
-        if (enc is OpusEncoder) {
-            codecName = "Opus"
-            bitrateKbps = enc.activeBitrateBps / 1000
-            isAdpcm = false
-        } else {
-            codecName = "ADPCM"
-            bitrateKbps = ADPCM_BITRATE_KBPS
-            isAdpcm = true
+        isPcm = enc.isPcm
+        frameDurationMs = enc.frameDurationMs
+        when {
+            enc.isPcm -> {
+                codecName = "PCM"
+                bitrateKbps = quality.bitrateKbps
+                isAdpcm = false
+            }
+            enc is OpusEncoder -> {
+                codecName = "Opus"
+                // 取初始化回退后的实际码率，而非请求码率
+                bitrateKbps = enc.activeBitrateBps / 1000
+                isAdpcm = false
+            }
+            else -> {
+                codecName = "ADPCM"
+                bitrateKbps = ADPCM_BITRATE_KBPS
+                isAdpcm = true
+            }
         }
     }
 
-    /** 采集线程投递一帧：拷贝数据后有界入队，队满丢最旧帧并计数；未运行时忽略。 */
+    /** 采集线程投递一帧：PCM 档拆 4 个 5ms 子帧入队，非 PCM 档整帧入队；队满丢最旧并计数；未运行时忽略。 */
     fun onCapturedFrame(data: ByteArray, size: Int, captureTsUs: Long) {
         if (!running) return
         val safeSize = size.coerceIn(0, data.size)
         if (safeSize <= 0) return
+        if (quality.isPcm) {
+            // RawPcmCodec.feed 每次只消费前 960B 且不推算子帧时间戳，因此由管线负责拆分并逐个打戳
+            val sub = RawPcmCodec.FRAME_BYTES
+            // 单次采集帧最多对应一个采集周期（48kHz 立体声 16bit 20ms = 3840B）；不足 960B 的残片不产出子帧
+            val maxBytes = format.sampleRate * format.frameDurationMs / 1000 * 4
+            val count = minOf(safeSize, maxBytes) / sub
+            if (count <= 0) return
+            synchronized(lock) {
+                if (!running) return
+                for (i in 0 until count) {
+                    if (captureQueue.size >= MAX_CAPTURE_QUEUE) {
+                        captureQueue.removeFirst()
+                        captureDropped++
+                    }
+                    val chunk = data.copyOfRange(i * sub, (i + 1) * sub)
+                    // 子帧时间戳按 5ms 步进：captureTsUs + i * 5000us，供接收端按子帧排程
+                    captureQueue.addLast(CapturedFrame(chunk, sub, captureTsUs + i * PCM_SUBFRAME_US))
+                }
+            }
+            return
+        }
         val copy = data.copyOf(safeSize)
         synchronized(lock) {
             if (!running) return
@@ -196,8 +249,12 @@ class SourcePipeline(
         while (true) {
             val out = enc.pollOutput() ?: break
             val payload = if (out.data.size == out.size) out.data else out.data.copyOf(out.size)
-            // flags bit0 标记 ADPCM，供接收端选择解码方式
-            val flags = if (enc.isAdpcm) Protocol.FLAG_ADPCM else 0
+            // flags bit1 标记 PCM、bit0 标记 ADPCM，供接收端选择解码方式
+            val flags = when {
+                enc.isPcm -> Protocol.FLAG_PCM
+                enc.isAdpcm -> Protocol.FLAG_ADPCM
+                else -> 0
+            }
             val packet = session.buildAudioPacket(seq++, out.captureTimestampUs, flags, payload)
             // 发送队列拒收时计入 encodedDropped，不阻塞编码线程
             if (udpPort.enqueueFanout(packet, packet.size)) {
@@ -226,7 +283,8 @@ class SourcePipeline(
             rebuildAttempted = true
             codecRebuilds++
             backlogBase = backlogDropped
-            val opus = OpusEncoder(format)
+            // 重建 Opus 时按当前音质档位的请求码率（而非默认 format.bitrate）
+            val opus = OpusEncoder(opusFormat())
             if (opus.init()) {
                 if (!running) {
                     try { opus.release() } catch (_: Throwable) {}
@@ -284,6 +342,8 @@ class SourcePipeline(
         private const val MAX_CAPTURE_QUEUE = 16
         // ADPCM 兜底编码的展示码率（kbps）
         private const val ADPCM_BITRATE_KBPS = 384
+        // PCM 子帧时间戳步进（us）：一个 20ms 采集帧拆为 4 个 5ms 子帧
+        private const val PCM_SUBFRAME_US = 5_000L
         // 默认音频格式：固定采样率、立体声、帧长与 Opus 目标码率（与协议一致）
         val DEFAULT_FORMAT = AudioCodec.Format(
             sampleRate = 48_000,
