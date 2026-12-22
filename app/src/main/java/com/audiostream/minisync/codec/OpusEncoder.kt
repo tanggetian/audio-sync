@@ -12,7 +12,8 @@ import com.audiostream.minisync.core.AppLog
 /**
  * 基于 MediaCodec 的 Opus 编码器（256kbps、VBR、复杂度 10）。
  *
- * 初始化回退：高质量配置 → 基础配置（同码率）→ 96kbps Opus（仅当目标码率更高）。
+ * 初始化回退链：按 bitrateCandidates 依次尝试候选码率（如 384k→256k→96k），
+ * 每个候选先高质量 VBR 配置、失败再基础配置；全部失败返回 false 由上层回退 ADPCM。
  * 运行中异常置 isBroken=true，由 SourcePipeline 负责释放重建一次。
  *
  * feed 内部使用 EncoderPump 强制「先 drain 输出再 feed 输入」；
@@ -59,38 +60,50 @@ class OpusEncoder(
     /** 当前编码器延迟（us），供上层做时间戳/播放调度补偿。 */
     val codecDelayUs: Long get() = encoderDelayUs
 
-    /** 初始化 Opus 编码器并按「高质量 → 基础配置 → 低码率」回退；成功返回 true 并重置状态；@Synchronized 线程安全。 */
+    /** 初始化 Opus 编码器并按码率候选链回退；成功返回 true 并重置状态，全部候选失败则释放并返回 false；@Synchronized 线程安全。 */
     @Synchronized
     override fun init(): Boolean {
         return try {
+            val candidates = bitrateCandidates(format.bitrate)
+            var chosen: MediaCodec? = null
             var chosenBitrate = format.bitrate
-            // 回退链：高质量 VBR → 基础配置（同码率）→ 低码率兜底
-            val c = try {
-                startEncoder(highQuality = true, bitrate = format.bitrate)
-            } catch (t: Throwable) {
-                AppLog.w(TAG, "高质量编码参数不可用，回退基础配置：${t.message}")
-                try {
-                    startEncoder(highQuality = false, bitrate = format.bitrate)
-                } catch (t2: Throwable) {
-                    // 仅当目标码率高于兜底码率时才尝试降码率
-                    if (format.bitrate <= FALLBACK_BITRATE_BPS) throw t2
-                    AppLog.w(
-                        TAG,
-                        "Opus ${format.bitrate / 1000} kbps 不可用，回退 ${FALLBACK_BITRATE_BPS / 1000} kbps：${t2.message}",
-                    )
-                    chosenBitrate = FALLBACK_BITRATE_BPS
-                    startEncoder(highQuality = false, bitrate = FALLBACK_BITRATE_BPS)
+            var usedHighQuality = false
+            var lastError: Throwable? = null
+            // 回退链：依次尝试候选码率；每个候选先高质量 VBR，失败再基础配置
+            for (cand in candidates) {
+                usedHighQuality = true
+                chosen = try {
+                    startEncoder(highQuality = true, bitrate = cand)
+                } catch (t: Throwable) {
+                    AppLog.w(TAG, "高质量编码参数不可用（${cand / 1000}kbps），回退基础配置：${t.message}")
+                    lastError = t
+                    usedHighQuality = false
+                    try {
+                        startEncoder(highQuality = false, bitrate = cand)
+                    } catch (t2: Throwable) {
+                        AppLog.w(TAG, "Opus ${cand / 1000} kbps 基础配置不可用：${t2.message}")
+                        lastError = t2
+                        null
+                    }
+                }
+                if (chosen != null) {
+                    chosenBitrate = cand
+                    break
                 }
             }
+            // 全部候选码率均失败：按初始化失败处理（由 SourcePipeline 回退 ADPCM）
+            val c = chosen ?: throw (lastError ?: IllegalStateException("Opus 无可用码率候选"))
             codec = c
             started = true
             broken = false
             activeBitrateBps = chosenBitrate
             encoderDelayUs = OPUS_ENCODER_DELAY_US
-            AppLog.i(TAG, "Opus 编码器就绪：${chosenBitrate / 1000}kbps VBR=${chosenBitrate == format.bitrate}")
+            AppLog.i(TAG, "Opus 编码器就绪：${chosenBitrate / 1000}kbps VBR=$usedHighQuality")
             true
         } catch (t: Throwable) {
             AppLog.e(TAG, "Opus 编码器初始化失败：${t.message}")
+            // 确保不残留半初始化实例
+            try { release() } catch (_: Throwable) {}
             broken = true
             false
         }
@@ -250,11 +263,22 @@ class OpusEncoder(
         const val MIMETYPE_AUDIO_OPUS = "audio/opus"
         /** 编码器回退时使用的兜底码率（bps）。 */
         const val FALLBACK_BITRATE_BPS = 96_000
+        /** 请求码率不可用时回退链的标准档码率（bps，256k）。 */
+        const val STANDARD_BITRATE_BPS = 256_000
         /** Opus 编码器算法延迟（us），写入 KEY_ENCODER_DELAY 并向上暴露。 */
         const val OPUS_ENCODER_DELAY_US = 6_500L
         /** 日志标签。 */
         private const val TAG = "OpusEncoder"
         /** 输出队列上限（帧）；超过时丢弃最旧帧并计入 outputBacklogDropped。 */
         private const val MAX_OUTPUT_BACKLOG = 8
+
+        /**
+         * 计算 Opus 码率尝试顺序：请求码率 → 标准档（256k，仅当低于请求时）→ 兜底 96k；
+         * 去重并过滤非正码率。例如 384k→[384k,256k,96k]，256k→[256k,96k]，128k→[128k,96k]。
+         */
+        fun bitrateCandidates(requestedBps: Int): List<Int> =
+            listOf(requestedBps, minOf(requestedBps, STANDARD_BITRATE_BPS), FALLBACK_BITRATE_BPS)
+                .distinct()
+                .filter { it > 0 }
     }
 }

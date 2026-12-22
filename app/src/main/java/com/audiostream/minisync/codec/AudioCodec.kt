@@ -45,6 +45,12 @@ interface AudioCodec {
     /** true 表示输出为 ADPCM 帧（协议 flags bit0=1）。 */
     val isAdpcm: Boolean get() = false
 
+    /** true 表示输出为无损 PCM 直通帧（协议 flags bit0=0 且 HelloAck audioFormat=PCM）。 */
+    val isPcm: Boolean get() = false
+
+    /** 本编码器单帧输出时长（毫秒）；ADPCM/Opus 默认 20ms，PCM 直通为 5ms 子帧。 */
+    val frameDurationMs: Int get() = 20
+
     /** 初始化底层编解码器；true 表示就绪，失败后不应继续喂入。 */
     fun init(): Boolean
 
