@@ -45,6 +45,14 @@
 - 按用户要求采用 GPLv3：新增根目录 `LICENSE`（GNU GPL v3.0 官方原文，35,149 字节 / 675 行）；README 增加 GPLv3 徽章与许可证说明，`docs/DEVELOPMENT.md`、`docs/RELEASE.md` 同步更新。
 - 对应提交为 docs-only 提交，标签 `v1.0.0` 同步移动；APK 未变化（1,731,221 bytes，SHA256 `B561061B052B9131FBBAAF27249C66187ACE26021BB4EB80DED77E453CA03770`）。
 
+### GitHub 仓库发布（2026-12-22）
+
+- 新建公开仓库：https://github.com/tanggetian/audio-sync （通过 GitHub 连接器 `create_repository` 创建，描述：局域网 Wi-Fi 音频同步 Android App（1 发送端 + 多接收端，Opus/ADPCM））。
+- 推送 `main` 与标签 `v1.0.0`（SSH `git@github.com:tanggetian/audio-sync.git`）；推送内容仅包含必要文件（源码、测试、Gradle wrapper、脚本、README/CHANGELOG/LICENSE/docs/截图），未上传 `dist/`、`keystore/`、`.archive/`、`build/`、`.gradle/`；工作区未跟踪的 `docs/VIDEO_SCRIPT.md` 未上传。
+- Release：https://github.com/tanggetian/audio-sync/releases/tag/v1.0.0 ，标题「音频同步 v1.0.0」，说明取自 `CHANGELOG.md` 的 1.0.0 段落；附件名 `audio-sync-v1.0.0.apk`（显示名「音频同步-v1.0.0.apk」，1,731,221 bytes，SHA256 `B561061B052B9131FBBAAF27249C66187ACE26021BB4EB80DED77E453CA03770`）。
+- 创建方式：本机 `github.com` 网页不可达、无 gh Token，故由 GitHub 连接器建仓 + SSH 推送；连接器无 Actions 触发权限，改用临时分支 `release-trigger-v1.0.0` 的 push 触发 Actions 工作流，用仓库自带 `GITHUB_TOKEN` 创建 Release 并上传 APK（两次运行均 success：50992559646 首次创建；50992776327 修正附件文件名为 ASCII 后重建）。
+- 清理：删除远端临时分支 `release-trigger-v1.0.0`、`release-asset-v1.0.0` 与临时工作流 `.github/workflows/release.yml`；标签 `v1.0.0` 指向 dcc0bea，`main` 额外包含一条清理提交。
+
 ## [Mini 1.0.2] 2026-12-21 · 内部迭代（全量缺陷修复，正式版前身）
 
 - 修复 3 项 High：自适应延迟慢降阈值不可达；快速对齐过期丢弃污染迟到统计导致 D 被抬高；ADPCM 帧无状态头丢帧后永久失真（改为每帧 3 字节状态头 + 960 字节 nibble = 963B）。

@@ -44,11 +44,11 @@
 
 ## 下载与安装
 
-- **下载**：前往 [Releases](../../releases/latest) 下载最新 APK（当前版本 v1.0.0，`音频同步-v1.0.0.apk`，约 1.73 MB，release 签名）。
+- **下载**：前往 [Releases](../../releases/latest) 下载最新 APK（当前版本 v1.0.0，`audio-sync-v1.0.0.apk`，约 1.73 MB，release 签名）。
 - **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
 
 ```bash
-adb install -r 音频同步-v1.0.0.apk
+adb install -r audio-sync-v1.0.0.apk
 ```
 
 - **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力）。
