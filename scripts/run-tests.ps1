@@ -9,7 +9,7 @@ foreach ($j in $jars) {
     if ($f) { $cp += $f.FullName }
 }
 if ([string]::IsNullOrWhiteSpace($NamesCsv)) {
-    $Names = @('ProtocolTest','DiscoveryTest','ClockSyncTest','PlaybackTimelineTest','JitterBufferTest','PlaybackSchedulerTest','ResamplerTest','AdaptiveDelayControllerTest','ReceiverStatsTest','SourceMonitorMathTest','EncoderPumpTest','PcmCodecTest','MultiReceiverLoopbackTest')
+    $Names = @('ProtocolTest','DiscoveryTest','ClockSyncTest','PlaybackTimelineTest','JitterBufferTest','PlaybackSchedulerTest','ResamplerTest','AdaptiveDelayControllerTest','ReceiverStatsTest','SourceMonitorMathTest','EncoderPumpTest','PcmCodecTest','MultiReceiverLoopbackTest','ReceiverSessionTest','SourceSessionTest')
 } else {
     $Names = $NamesCsv -split ','
 }

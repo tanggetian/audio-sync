@@ -20,7 +20,7 @@ defaultConfig {
 }
 ```
 
-同时更新 `README.md` 顶部的版本信息与 `CHANGELOG.md` 的对应条目。
+同时更新 `README.md` 顶部的版本信息、`CHANGELOG.md` 的用户向简短条目，并在 `docs/INTERNAL_CHANGELOG.md` 追加内部详细记录（验证命令/测试数/Lint/复核结论/APK 哈希/未验证项）。
 
 ## 3. 构建与验证
 
