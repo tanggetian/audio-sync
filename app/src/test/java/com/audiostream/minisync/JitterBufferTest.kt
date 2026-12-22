@@ -171,4 +171,37 @@ class JitterBufferTest {
         assertTrue(jb.offer(frame(0, 3_000_000L)))
         assertEquals(listOf(0L), jb.snapshotSeqs())
     }
+
+    @Test
+    fun configure_sizesCapacityAndSeqJumpByFrameDuration() {
+        val jb = JitterBuffer()
+        // 默认跳变上限为 500（20ms 档的 10s 窗口）
+        assertEquals(500L, jb.maxSeqJump)
+        jb.configure(maxFrames = 800, maxSeqJump = 2000L)
+        assertEquals(800, jb.maxFrames)
+        assertEquals(2000L, jb.maxSeqJump)
+        assertTrue(jb.offer(frame(1500, 2_000_000L))) // 跳变 1500 <= 2000 允许
+        assertFalse(jb.offer(frame(4000, 2_020_000L))) // 4000-1500=2500 > 2000 拒绝
+        assertEquals(1L, jb.invalidSeqDrops)
+        // 新配置构造函数可选参数也可直接指定
+        val custom = JitterBuffer(maxFrames = 800, maxSeqJump = 2000L)
+        assertEquals(800, custom.maxFrames)
+        assertEquals(2000L, custom.maxSeqJump)
+
+        // 容量上限 40 帧时 45 帧丢 5 帧；configure 清空缓冲并重置序号高水位，但保留统计计数
+        val small = JitterBuffer(maxFrames = 40)
+        repeat(45) { assertTrue(small.offer(frame(it.toLong(), 2_000_000L + it * 20_000L))) }
+        assertEquals(5L, small.overflowDrops)
+        assertEquals(40, small.size())
+        small.configure(maxFrames = 40, maxSeqJump = 500L)
+        assertEquals(0, small.size()) // configure 清空缓冲
+        assertEquals(5L, small.overflowDrops) // configure 不重置统计计数
+        assertTrue(small.offer(frame(0, 3_000_000L))) // 序号高水位已重置，可从 0 重新入队
+
+        // 非法配置下限裁剪到 1
+        val clamped = JitterBuffer()
+        clamped.configure(maxFrames = 0, maxSeqJump = 0L)
+        assertEquals(1, clamped.maxFrames)
+        assertEquals(1L, clamped.maxSeqJump)
+    }
 }

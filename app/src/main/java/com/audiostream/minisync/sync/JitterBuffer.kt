@@ -3,17 +3,28 @@ package com.audiostream.minisync.sync
 /**
  * 接收端抖动缓冲（纯逻辑）。
  * - 按 captureTsUs 升序插入（UDP 乱序重排），同 seq 重复丢弃；
- * - 拒绝越界或单次跳变超限的 seq（防止伪造/溢出序号毒化高水位）；
- * - 默认容量 220 帧（按 3000ms 最大会话延迟 + 抖动余量预留，20ms/帧 ≈ 4.4s），满则丢最旧（保新弃旧）；
+ * - 拒绝越界或单次跳变超限的 seq（防止伪造/溢出序号毒化高水位），跳变上限可按帧时长配置；
+ * - 默认容量 220 帧（按 3000ms 最大会话延迟 + 抖动余量预留，20ms/帧 ≈ 4.4s）；
+ *   5ms 档由会话经 [configure] 配置为 800 帧（maxSeqJump=2000），满则丢最旧（保新弃旧）；
  * - pollDue 按理想播放时刻（减去解码提前量）取出；超过 80ms 迟到容差的帧丢弃并计 lateDrops；
  * - discardExpired 在 D 减小/快速对齐时丢弃已过期帧（idealPlay <= now），计 expiredDrops 不计 lateDrops。
  */
 class JitterBuffer(
-    /** 缓冲容量（帧数）；默认值需覆盖最大会话延迟 D=3000ms 及抖动余量。 */
-    val maxFrames: Int = 220,
+    /** 缓冲容量（帧数）；默认 220 帧按 20ms/帧覆盖最大会话延迟 D=3000ms 及抖动余量，运行期可经 [configure] 调整。 */
+    maxFrames: Int = 220,
     /** 超过 idealPlay + 该容差仍未取走的帧判为迟到并丢弃。 */
     val lateToleranceUs: Long = PlaybackTimeline.MAX_LATE_US,
+    /** 单次允许的 seq 跳变上限（帧数）；默认 [MAX_SEQ_JUMP]=500（20ms 档 10s），5ms 档由会话配置为 2000。 */
+    maxSeqJump: Long = MAX_SEQ_JUMP,
 ) {
+    /** 缓冲容量（帧数），外部只读；经 [configure] 按帧时长更新。 */
+    var maxFrames: Int = maxFrames
+        private set
+
+    /** 单次允许的 seq 跳变上限（帧数），外部只读；经 [configure] 按帧时长更新。 */
+    var maxSeqJump: Long = maxSeqJump.coerceAtLeast(1L)
+        private set
+
     /** 缓冲中的一帧音频（携带原始采集时间戳、序号与负载）。 */
     data class Frame(
         val seq: Long,
@@ -62,6 +73,20 @@ class JitterBuffer(
     var invalidSeqDrops: Long = 0L
         private set
 
+    /**
+     * 按帧时长更新缓冲配置（新会话/帧时长变化时调用）：
+     * 清空缓冲并重置序号高水位（maxRemovedSeq/maxSeenSeq），不重置统计计数；
+     * maxFrames 与 maxSeqJump 下限裁剪为 1。
+     */
+    @Synchronized
+    fun configure(maxFrames: Int, maxSeqJump: Long) {
+        this.maxFrames = maxFrames.coerceAtLeast(1)
+        this.maxSeqJump = maxSeqJump.coerceAtLeast(1L)
+        frames.clear()
+        maxRemovedSeq = -1L
+        maxSeenSeq = -1L
+    }
+
     /** 入队一帧：拒绝非法/重复/旧序号，按采集时间插入，超容量丢最旧。返回是否接受。 */
     @Synchronized
     fun offer(frame: Frame): Boolean {
@@ -69,7 +94,7 @@ class JitterBuffer(
             invalidSeqDrops++
             return false
         }
-        if (maxSeenSeq >= 0L && frame.seq > maxSeenSeq + MAX_SEQ_JUMP) {
+        if (maxSeenSeq >= 0L && frame.seq > maxSeenSeq + maxSeqJump) {
             invalidSeqDrops++
             return false
         }
@@ -194,7 +219,7 @@ class JitterBuffer(
         /** 合法 seq 上限（协议 seq 为非负 Int 范围）。 */
         const val MAX_SEQ = 0x7FFF_FFFFL
 
-        /** 单次允许的 seq 跳变上限（500 帧 = 10s），超过视为异常序号拒绝。 */
+        /** 默认单次允许的 seq 跳变上限（500 帧 = 20ms 档 10s），超过视为异常序号拒绝；运行期可按帧时长配置。 */
         const val MAX_SEQ_JUMP = 500L
     }
 }
