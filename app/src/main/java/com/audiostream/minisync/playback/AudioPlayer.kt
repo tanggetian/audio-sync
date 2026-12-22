@@ -25,20 +25,28 @@ class AudioPlayer(
     private val contentType: Int = AudioAttributes.CONTENT_TYPE_MUSIC,
     private val outputLatencyHintMs: Int = 0,
 ) {
+    // AudioTrack 实例与播放线程：init() 创建 track，start() 启动线程，stop() 统一释放
     private var track: AudioTrack? = null
     @Volatile private var running = false
     private var thread: Thread? = null
+    // 上层请求重置重采样器状态（如快速对齐），由播放线程下次取帧时消费
     @Volatile private var resetResamplerRequested = false
 
+    // 单帧 PCM 字节数：采样率 × 帧时长 × 2 字节（16bit）× 声道数
     private val frameBytes: Int get() = sampleRate * frameDurationMs / 1000 * 2 * channelCount
 
+    // 队列满丢最旧帧的累计次数（跨线程读取，使用原子计数）
     val droppedFrames = AtomicLong(0)
+    // 已写入 AudioTrack 的累计字节数
     val writtenBytes = AtomicLong(0)
 
+    /** 待播放帧及其变速倍率（rate>1 输出更多样本，相当于放慢播放）。 */
     private class PendingFrame(val pcm: ByteArray, val rate: Float)
 
+    // 有界帧队列（容量 4 帧）：调度线程提交、播放线程消费；队满时在 submit 中丢最旧帧
     private val frameQueue = java.util.concurrent.LinkedBlockingQueue<PendingFrame>(4)
 
+    /** 以低延迟模式创建并初始化 AudioTrack（请求缓冲取两帧与系统最小缓冲的较大者）；成功返回 true。 */
     fun init(): Boolean {
         writtenBytes.set(0)
         return try {
@@ -61,6 +69,7 @@ class AudioPlayer(
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .build()
 
+            // 请求两帧缓冲且不低于系统最小缓冲，兼顾低延迟与连续写入
             val bufSize = maxOf(frameBytes * 2, minBuf)
             val t = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
@@ -70,6 +79,7 @@ class AudioPlayer(
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build()
 
+            // 初始化失败立即释放，避免 AudioTrack 资源泄漏
             if (t.state != AudioTrack.STATE_INITIALIZED) {
                 try { t.release() } catch (_: Throwable) {}
                 return false
@@ -91,6 +101,7 @@ class AudioPlayer(
         }
     }
 
+    /** 启动播放线程循环取帧播放；track 未初始化、已运行或 play() 失败时直接返回。 */
     fun start() {
         val t = track ?: return
         if (running) return
@@ -109,17 +120,21 @@ class AudioPlayer(
                 } catch (e: InterruptedException) {
                     break
                 } ?: continue
+                // 消费上层重置请求，清空重采样器内部历史状态
                 if (resetResamplerRequested) {
                     resetResamplerRequested = false
                     streamResampler.reset()
                 }
+                // rate==1 走直通并重置重采样器；其他倍率用有状态重采样器做连续变速
                 val chunk = if (frame.rate == 1.0f) {
                     streamResampler.reset()
                     frame.pcm
                 } else {
                     streamResampler.process(frame.pcm, frame.pcm.size, frame.rate)
                 }
+                // 变速后样本不足时可能为空，跳过本轮
                 if (chunk.isEmpty()) continue
+                // 循环写入直到整块写完：w==0 短暂让出 CPU，w<0 视为致命错误停止线程
                 try {
                     var offset = 0
                     while (offset < chunk.size && running) {
@@ -162,16 +177,20 @@ class AudioPlayer(
         return false
     }
 
+    /** 清空尚未播放的排队帧（不影响已写入 AudioTrack 的数据）。 */
     fun clearPending() {
         frameQueue.clear()
     }
 
+    /** 请求播放线程在下一帧前重置重采样器状态（异步生效）。 */
     fun resetResampler() {
         resetResamplerRequested = true
     }
 
+    /** 当前排队等待播放的帧数，供上层做背压判断。 */
     fun queueDepth(): Int = frameQueue.size
 
+    /** 播放线程是否正在运行。 */
     fun isRunning(): Boolean = running
 
     /** 输出延迟估计（毫秒，clamp 0..60，异常回退 0）。 */
@@ -181,6 +200,7 @@ class AudioPlayer(
         0
     }
 
+    /** 停止播放线程并释放 AudioTrack：先暂停/中断/限时 join，再清队列、flush/stop/release 并复位统计。 */
     fun stop() {
         running = false
         try { track?.pause() } catch (_: Throwable) {}
@@ -198,9 +218,12 @@ class AudioPlayer(
         resetResamplerRequested = false
     }
 
+    /** 日志 TAG、轮询超时与输出延迟上限常量，以及设备输出延迟查询工具。 */
     companion object {
         private const val TAG = "AudioPlayer"
+        // 播放线程轮询队列的等待超时（毫秒），影响 stop 响应速度与空转频率
         private const val POLL_TIMEOUT_MS = 5L
+        // 输出延迟估计的夹取上限（毫秒）
         private const val MAX_OUTPUT_LATENCY_MS = 60
 
         /** 读取设备输出延迟估计（AudioManager 公开属性，ms，clamp 0..60，异常回退 0）。 */

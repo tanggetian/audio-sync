@@ -15,16 +15,22 @@ import com.audiostream.minisync.core.AppLog
  * 所有静音/恢复/兜底检查共用进程级锁，避免 Activity 重建时的兜底恢复与接管静音交错误恢复。
  */
 class LocalAudioMute(context: Context) {
+    // 应用上下文、系统音频服务与偏好存储：偏好记录是否由本应用静音及原始媒体音量，用于进程被杀后的兜底恢复
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // 本实例是否正由本应用保持媒体静音（在 STATE_LOCK 内读写）
     @Volatile
     private var mutedByUs = false
+    // 接管期间最近一次记录的媒体音量档位，-1 表示未记录
     private var lastMediaVolume: Int = -1
+    // 音量变化广播是否已注册（避免重复注册/注销）
     private var receiverRegistered = false
 
+    /** 音量变化广播接收器：接管期间把用户调整媒体音量的动作换算为闹钟音量变化并保持媒体静音。 */
     private val volumeReceiver = object : BroadcastReceiver() {
+        /** 只处理媒体流（STREAM_MUSIC）的音量变化，新音量大于 0 时交给 applyExternalMediaVolume。 */
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_VOLUME_CHANGED) return
             val stream = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
@@ -35,6 +41,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 判断媒体流是否静音（静音标志或音量为 0）；服务缺失或异常时保守返回 true。 */
     fun isMediaSilent(): Boolean {
         val am = audioManager ?: return true
         return try {
@@ -45,6 +52,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 判断闹钟流是否可发声（未静音且音量大于 0）；服务缺失或异常返回 false。 */
     fun isAlarmAudible(): Boolean {
         val am = audioManager ?: return false
         return try {
@@ -105,6 +113,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 是否由本应用静音但媒体流已被外部解除静音（供周期兜底检查）。 */
     fun isExternallyUnmuted(): Boolean = mutedByUs && !isMediaSilent()
 
     /** 周期性兜底检查：媒体流被外部解除静音时换算音量并重新静音，不停止接管。 */
@@ -121,6 +130,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 持有 STATE_LOCK 时把外部媒体音量变化换算为闹钟音量档位变化（至少 1 档），并重新静音媒体流。 */
     private fun applyExternalMediaVolume(newVolume: Int) {
         synchronized(STATE_LOCK) {
             if (!mutedByUs || newVolume <= 0) return
@@ -134,6 +144,7 @@ class LocalAudioMute(context: Context) {
                 } else {
                     SourceMonitorMath.alarmVolumeDeltaForMediaChange(prev, newVolume, maxMedia, maxAlarm)
                 }
+                // 边界修正：媒体从较高档位降到最低档附近时，档位变化按 +1 处理
                 if (delta < 0 && prev > 2 && newVolume <= 1) delta = 1
                 if (delta != 0) {
                     val currentAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
@@ -141,6 +152,7 @@ class LocalAudioMute(context: Context) {
                     am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
                     AppLog.i(TAG, "接管期间调节音量：媒体 $prev→$newVolume，闹钟音量 → $target/$maxAlarm")
                 }
+                // 记录最新媒体音量并再次静音媒体流，维持接管状态
                 lastMediaVolume = newVolume
                 reMuteMedia(am)
             } catch (t: Throwable) {
@@ -150,6 +162,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 注册媒体音量变化广播；Android 13+ 使用 RECEIVER_NOT_EXPORTED；已注册时直接返回。 */
     private fun registerVolumeReceiver() {
         if (receiverRegistered) return
         try {
@@ -165,6 +178,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 注销媒体音量变化广播并复位注册标志；未注册或注销异常时安全忽略。 */
     private fun unregisterVolumeReceiver() {
         if (!receiverRegistered) return
         try {
@@ -174,6 +188,7 @@ class LocalAudioMute(context: Context) {
         receiverRegistered = false
     }
 
+    /** 持有 STATE_LOCK 时重新静音媒体流：先系统静音，仍不静音则直接置音量 0。 */
     private fun reMuteMedia(am: AudioManager) {
         am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
         if (!isMediaSilent()) {
@@ -200,6 +215,7 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 解除接管并恢复媒体流原音量：确认恢复后才清除持久化标记，失败则保留标记供下次启动重试。 */
     fun restore() {
         synchronized(STATE_LOCK) {
             unregisterVolumeReceiver()
@@ -229,11 +245,17 @@ class LocalAudioMute(context: Context) {
         }
     }
 
+    /** 偏好键、系统音量广播常量及进程级接管状态与锁。 */
     companion object {
+        // 日志 TAG
         private const val TAG = "LocalAudioMute"
+        // 记录接管静音状态的 SharedPreferences 文件名
         private const val PREFS_NAME = "local_audio_mute"
+        /** 偏好键：是否处于接管静音。 */
         private const val KEY_MUTED = "muted"
+        /** 偏好键：接管前的媒体原音量档位。 */
         private const val KEY_VOLUME = "original_volume"
+        /** 系统音量变化广播的 Action 与附加字段名（字符串与系统常量一致，避免引用隐藏 API）。 */
         private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
@@ -245,6 +267,7 @@ class LocalAudioMute(context: Context) {
         @Volatile
         private var takeoverActive = false
 
+        /** 当前进程内是否正处于接管静音（供 Activity 重建时判断是否需要兜底恢复）。 */
         fun isTakeoverActive(): Boolean = takeoverActive
 
         /** 进程启动/界面创建时调用：若上次进程被杀时仍处于接管静音，恢复原音量。 */

@@ -1,5 +1,6 @@
 package com.audiostream.minisync
 
+import com.audiostream.minisync.sync.AdaptiveDelayController
 import com.audiostream.minisync.takeover.LocalMonitorStatus
 import com.audiostream.minisync.takeover.SourceMonitorMath
 import org.junit.Assert.assertEquals
@@ -7,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 本机发声接管音量数学测试：媒体与闹钟音量档位换算。 */
 class SourceMonitorMathTest {
 
     @Test
@@ -69,9 +71,15 @@ class SourceMonitorMathTest {
     }
 
     @Test
-    fun pendingFramesAtLeast30_forMaxDelay() {
-        assertTrue(SourceMonitorMath.MAX_PENDING_FRAMES >= 30)
-        assertTrue(SourceMonitorMath.MAX_PENDING_FRAMES >= 32)
+    fun pendingFrames_coversMaxDelayWithMargin() {
+        val framesForMaxDelay = AdaptiveDelayController.MAX_DELAY_MS / 20
+        assertEquals(150, framesForMaxDelay)
+        // 需覆盖 3000ms 最大延迟（150 帧）并留出余量，防止待播帧未到期即被挤出导致本机无声
+        assertTrue(
+            "MAX_PENDING_FRAMES=${SourceMonitorMath.MAX_PENDING_FRAMES} 不足以覆盖最大延迟",
+            SourceMonitorMath.MAX_PENDING_FRAMES >= framesForMaxDelay + 30,
+        )
+        assertEquals(200, SourceMonitorMath.MAX_PENDING_FRAMES)
     }
 
     @Test

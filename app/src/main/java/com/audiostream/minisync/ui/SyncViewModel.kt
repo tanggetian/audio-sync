@@ -27,36 +27,51 @@ import kotlinx.coroutines.launch
 
 /** UI 状态与动作：角色选择、发现管理、会话启停、接管音量键处理。 */
 class SyncViewModel(application: Application) : AndroidViewModel(application) {
+    // 使用 applicationContext 持有全局上下文，避免泄漏 Activity
     private val app = application.applicationContext
+    // UI 偏好：记住上次所选角色
     private val prefs = app.getSharedPreferences(PREFS_UI, Context.MODE_PRIVATE)
 
+    // 会话状态直接复用 SyncRuntime 的全局状态流（由前台服务驱动更新）
     val status: StateFlow<SyncStatus> = SyncRuntime.status
 
+    // 当前角色：首次进入从偏好恢复；私有可变流 + 只读公开流
     private val _role = MutableStateFlow(loadRole())
     val role: StateFlow<SyncRole> = _role
 
+    // 自动发现到的源端列表（仅接收端、未运行且界面在前台时更新）
     private val _sources = MutableStateFlow<List<DiscoveredSource>>(emptyList())
     val sources: StateFlow<List<DiscoveredSource>> = _sources
 
+    // 用户在发现列表中选中的源端；手动修改地址时会清空
     private val _selectedSource = MutableStateFlow<DiscoveredSource?>(null)
     val selectedSource: StateFlow<DiscoveredSource?> = _selectedSource
 
+    // 手动输入的源地址（选中发现项时自动填入其端点）
     private val _manualAddress = MutableStateFlow("")
     val manualAddress: StateFlow<String> = _manualAddress
 
+    // 界面提示文案（错误/校验失败），空串表示不展示
     private val _message = MutableStateFlow("")
     val message: StateFlow<String> = _message
 
+    // 当前是否已持有录音权限，用于发送端提示与授权入口显隐
     private val _hasRecordAudio = MutableStateFlow(PermissionManager.hasRecordAudio(app))
     val hasRecordAudio: StateFlow<Boolean> = _hasRecordAudio
 
+    // 界面是否在前台：退后台停止自动发现与组播锁，回前台恢复
     private val _uiActive = MutableStateFlow(true)
 
+    // 自动发现管理状态：以下字段仅在主线程（ViewModel 回调/收集器）访问
     private var discovery: DiscoveryManager? = null
+    // 发现线程是否已成功启动
     private var discoveryActive = false
+    // 发现期间持有的 Wi-Fi 组播锁，停止发现时释放
     private var discoveryMulticastLock: WifiManager.MulticastLock? = null
+    // 发现代际号：每次启停递增，用于丢弃旧发现线程晚到的回调
     private var discoveryGeneration = 0
 
+    // 仅在「接收端 + 会话未运行 + 界面在前台」时自动运行发现，其余情况停止发现
     init {
         viewModelScope.launch {
             combine(_role, SyncRuntime.status, _uiActive) { r, s, ui ->
@@ -72,6 +87,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _uiActive.value = active
     }
 
+    /** 读取上次保存的角色；读取异常或未保存过时默认发送端。 */
     private fun loadRole(): SyncRole {
         return try {
             val v = prefs.getString(KEY_ROLE, null)
@@ -81,6 +97,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 切换角色并持久化；会话运行中禁止切换，重复选择当前角色直接忽略。 */
     fun selectRole(r: SyncRole) {
         if (SyncRuntime.status.value.running) {
             _message.value = "会话运行中，请先停止再切换角色"
@@ -92,40 +109,48 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = ""
     }
 
+    /** 权限申请/返回后刷新录音权限状态。 */
     fun refreshPermissions() {
         _hasRecordAudio.value = PermissionManager.hasRecordAudio(app)
     }
 
+    /** 录音权限被拒时在界面展示错误提示。 */
     fun onRecordAudioDenied() {
         _message.value = "未授予录音权限，无法采集系统音频"
     }
 
+    /** 系统音频捕获（媒体投影）授权被拒时展示提示。 */
     fun onProjectionDenied() {
         _message.value = "未授予系统音频捕获权限"
     }
 
+    /** 当前设备不支持系统音频捕获时展示提示。 */
     fun onProjectionUnsupported() {
         _message.value = "当前设备不支持系统音频捕获"
     }
 
+    /** 手动编辑源地址：更新输入、清除已选源端与旧提示，避免选中态与输入不一致。 */
     fun onManualAddressChange(value: String) {
         _manualAddress.value = value
         if (_selectedSource.value != null) _selectedSource.value = null
         _message.value = ""
     }
 
+    /** 选中发现列表中的源端：同步填入其地址并清空提示。 */
     fun selectSource(source: DiscoveredSource) {
         _selectedSource.value = source
         _manualAddress.value = source.endpoint
         _message.value = ""
     }
 
+    /** 手动刷新发现：仅接收端且会话未运行时可用，重启一次发现会话。 */
     fun refreshDiscovery() {
         if (_role.value != SyncRole.RECEIVER || SyncRuntime.status.value.running) return
         stopDiscovery()
         startDiscovery()
     }
 
+    /** 按期望状态启停发现（幂等）：需要时启动，不需要且曾启动时停止。 */
     private fun updateDiscovery(shouldRun: Boolean) {
         if (shouldRun) {
             if (!discoveryActive) startDiscovery()
@@ -134,6 +159,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 启动自动发现并持有组播锁；回调按代际号过滤，丢弃非阻塞停止后旧线程的晚到事件。 */
     private fun startDiscovery() {
         if (discovery != null) return
         val gen = ++discoveryGeneration
@@ -156,6 +182,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 获取 Wi-Fi 组播锁以便接收发现广播（非引用计数）；失败返回 null 不阻塞发现启动。 */
     private fun acquireDiscoveryMulticastLock(): WifiManager.MulticastLock? {
         return try {
             val wm = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -169,6 +196,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 释放组播锁；仅在确实持有时释放，异常忽略。 */
     private fun releaseDiscoveryMulticastLock(lock: WifiManager.MulticastLock?) {
         try {
             if (lock?.isHeld == true) lock.release()
@@ -176,6 +204,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 停止发现：递增代际、异步停止发现线程（不阻塞主线程）、释放组播锁并清空列表与选中项。 */
     private fun stopDiscovery() {
         discoveryGeneration++
         val dm = discovery
@@ -193,6 +222,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _selectedSource.value = null
     }
 
+    /** 校验手动地址并启动接收端前台服务；启动失败时展示提示并主动恢复自动发现。 */
     fun startReceiver() {
         if (SyncRuntime.status.value.running) return
         val hp = DiscoveryCodec.parseManualAddress(_manualAddress.value)
@@ -211,6 +241,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 携带媒体投影授权结果启动发送端前台服务；失败时展示提示。 */
     fun startSource(resultCode: Int, data: Intent) {
         if (SyncRuntime.status.value.running) return
         _message.value = ""
@@ -219,11 +250,13 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 请求停止当前会话（由 SyncService 异步完成资源清理）。 */
     fun stop() {
         _message.value = ""
         SyncService.requestStop(app)
     }
 
+    /** 取设备型号作为广播显示名；为空时回退为 Android。 */
     private fun deviceName(): String = Build.MODEL?.ifBlank { "Android" } ?: "Android"
 
     /** 接管本机发声期间，物理音量键改为调节闹钟流且不解除媒体静音。 */
@@ -234,6 +267,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             s.takeoverStatus == LocalMonitorStatus.ACTIVE.displayName
     }
 
+    /** 接管发声期间按步进（±1 档）调节闹钟流音量并夹取到合法范围，异常只记日志。 */
     fun adjustTakeoverAlarmVolume(raise: Boolean) {
         try {
             val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -246,14 +280,19 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** ViewModel 销毁时停止自动发现并释放组播锁。 */
     override fun onCleared() {
         stopDiscovery()
         super.onCleared()
     }
 
+    /** 日志 TAG 与 UI 偏好存储键。 */
     companion object {
+        /** 日志 TAG。 */
         private const val TAG = "SyncViewModel"
+        /** UI 偏好文件名。 */
         private const val PREFS_UI = "minisync_ui"
+        /** 保存所选角色的偏好键。 */
         private const val KEY_ROLE = "role"
     }
 }

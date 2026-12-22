@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 播放时间轴测试：理想播放时刻、解码触发时刻与迟到判定。 */
 class PlaybackTimelineTest {
 
     @Test

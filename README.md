@@ -1,6 +1,6 @@
 # 音频同步（Audio Sync）v1.0.0（正式版）
 
-独立极简 Android App，只做一件事：**局域网 Wi-Fi 音频同步**。1 个发送端 + 多个接收端（协议槽位上限 16，目标 1+8），发送端同时接管本机发声与音量，让发送端与所有接收端一起出声。
+独立极简 Android App，只做一件事：**局域网 Wi-Fi 音频同步**。1 个发送端 + 多个接收端（接收端数量不设上限，由用户按网络与设备性能决定），发送端同时接管本机发声与音量，让发送端与所有接收端一起出声。
 
 > 本工程是正式版主体。早期以「音频同步 Mini」名义内部迭代（Mini 1.0.0 / 1.0.1 / 1.0.2），现统一为「音频同步」；旧版 v0.24 工程已废弃并归档（见 `CHANGELOG.md`）。包名沿用 `com.audiostream.minisync`，便于在已安装设备上覆盖升级并保留既有配置。
 
@@ -13,6 +13,7 @@
 ## 功能范围
 
 - **单 APK 双角色**：发送端（本机采集并接管发声）/ 接收端（接收并同步播放），会话运行中禁止切换角色。
+- **连接数量**：不设固定上限（已移除早期 16 台上限）；接收端数量由用户自行决定，仅受协议 peerId 空间（1..65534）限制。实际可稳定连接的数量取决于 Wi-Fi 空口、AP 转发能力与源端性能——**连接设备较多时可能出现卡顿、延迟抬升或丢帧**，建议使用 5GHz Wi-Fi、关闭 AP 隔离并先用多台设备实测。
 - **发送端**
   - 采集：MediaProjection + AudioPlaybackCapture（系统内录），48kHz / 16bit / 立体声 / 20ms 整帧（3840 字节）。
   - 编码：MediaCodec Opus，256 kbps、VBR、complexity=10。初始化回退顺序：高质量配置 → 基础配置（同码率）→ 96 kbps Opus → ADPCM 384 kbps（协议 flags bit0=1 标记）。运行中编码器异常释放重建一次，再失败切 ADPCM。
@@ -23,10 +24,10 @@
   - 发现：UDP 广播自动发现（显示源名称 + IP:端口，点击填入），支持刷新；发现被网络阻断时可手动输入 `IP` 或 `IP:端口`（默认 57421）。
   - 连接：每 300ms HELLO 直至收到 HELLO_ACK；立即 PING 建立时钟同步，时钟未就绪时每 50ms 补发 PING；时钟就绪后每秒 PING + STATS；已连接但 5s 内时钟始终未就绪则自动重连。
   - 时钟同步：NTP 公式 offset = ((t2 − t1) + (t3 − t4)) / 2，仅接受 RTT ≤ 1000ms 样本（常态上限 200ms；启动阶段连续 2 次因 RTT 超限被拒且尚未就绪时放宽到 1000ms 完成粗同步），最近 7 个样本取中位数并一阶平滑，2 个有效样本即可调度，>150ms 异常跳变丢弃。
-  - 播放：抖动缓冲（40 帧容量，按采集时间排序去重，拒绝越界/跳变异常序号，迟到容差 80ms）→ 提前约 30ms 解码 → 低延迟 AudioTrack（USAGE_MEDIA、FLAG_LOW_LATENCY）；≥30ms 偏差时以 ±0.1% 连续相位线性重采样做漂移校正，欠载时额外略微放慢（rate 上调）、播放队列积压时额外略微加快（rate 下调）形成双向校正；无帧可播时补 20ms 静音并计欠载；启动/重连执行快速对齐，快速对齐丢弃过期帧只计 expiredDrops 不计迟到帧；「已播放帧」按实际提交播放器计数。解码输出/播放器队列/就绪队列/抖动缓冲溢出丢弃均计入迟到统计可见。
+  - 播放：抖动缓冲（默认 220 帧容量 ≈ 4.4s，覆盖 3000ms 最大延迟与抖动余量；按采集时间排序去重，拒绝越界/跳变异常序号，迟到容差 80ms）→ 提前约 30ms 解码 → 低延迟 AudioTrack（USAGE_MEDIA、FLAG_LOW_LATENCY）；≥30ms 偏差时以 ±0.1% 连续相位线性重采样做漂移校正，欠载时额外略微放慢（rate 上调）、播放队列积压时额外略微加快（rate 下调）形成双向校正；无帧可播时补 20ms 静音并计欠载；启动/重连执行快速对齐，快速对齐丢弃过期帧只计 expiredDrops 不计迟到帧；「已播放帧」按实际提交播放器计数。解码输出/播放器队列/就绪队列/抖动缓冲溢出丢弃均计入迟到统计可见。
   - 重连：2.5s 未收到源端有效包（AUDIO/PONG/SET_DELAY/HELLO_ACK）进入「重连中」，清空缓冲与时钟同步，每 300ms 重发 HELLO；源端重启（新 sessionId）后自动重新握手恢复播放。
   - 看门狗：AudioPlayer / OpusDecoder 异常自动重建（5s 内最多 2 次，超限退避 500ms 并报错）。
-- **会话级自适应延迟**：初值 160ms，范围 150–500ms，由源端统一决策并广播给所有接收端与源端本机接管（详见下文）。
+- **会话级自适应延迟**：初值 160ms，范围 150–3000ms，由源端统一决策并下发给所有接收端与源端本机接管（详见下文）。
 - **稳定性与系统集成**：前台服务（发送端 mediaProjection 类型 / 接收端 mediaPlayback 类型）、持续通知（仅在状态变化时更新）、PARTIAL_WAKE_LOCK + WifiLock(HIGH_PERF) + MulticastLock；会话启停/MediaProjection 操作在单线程 worker 串行执行不阻塞主线程；协议与各缓存队列全有界（丢旧 + 计数）；停止/异常释放全部资源；发现阶段单独持有 MulticastLock 且退后台自动停止发现，接收端启动失败自动恢复发现；进程被杀后启动时兜底恢复遗留媒体静音；后台线程异常捕获计数不崩溃。
 - **非目标**：不做蓝牙/BLE、iOS、多发送端、接收端分组、录音/导出、加密与鉴权（局域网明文 UDP）、旧版 App 协议兼容；不引入 native/JNI 库（无 libopus / Oboe / SoundTouch）。参考 Snapcast 的设计思想（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
 
@@ -49,6 +50,7 @@
 - 负载：HELLO 20B（deviceId[16] + localPort(u16) + preferredDelayMs(u16)）；HELLO_ACK 8B（assignedPeerId(u16) + delayMs(u16) + delayEpoch(u32)）；PONG 30B（echoT1(u64) + t2(u64) + t3(u64) + delayMs(u16) + delayEpoch(u32)）；STATS 16B（maxTransitMs, jitterMs, lateFrames, lossFrames, underruns, bufferedFrames, suggestedDelayMs, reserved 各 u16）；SET_DELAY 6B（delayMs(u16) + delayEpoch(u32)）；BEACON = audioPort(u16) + nameLen(u8) + name(UTF-8 ≤32)；PROBE 空负载。
 - 音频：固定 48kHz / 立体声 / 20ms。Opus 256 kbps 为主；ADPCM 384 kbps 兜底（4:1 IMA ADPCM，由 flags bit0=1 判定；每帧 963 字节 = 3 字节状态头（predictor LE16 + index u8）+ 960 字节 nibble，丢帧/重连后可独立重同步）。
 - 校验：长度不足/超限（MAX_PACKET_BYTES=1500）、magic/version 不匹配、sessionId/peerId/dstId 不匹配一律丢弃并计数；所有长度字段做上界与溢出检查。接收端按源 IP 过滤（忽略端口，兼容中继/多网卡），严格校验 sessionId / peerId / dstId，并且只对抖动缓冲接受的帧更新活跃时间与统计。源端按槽位源 IP 校验 PING/STATS，活跃槽位不允许其他 IP 以相同 deviceId 的 HELLO 顶替（超时后允许新 IP 重新加入）。
+- 连接数量：不设固定上限（peerId 1..65534 动态分配，3.5s 超时回收槽位）；延迟字段 delayMs 为 u16，协议支持 150..3000ms。
 - 源端槽位 3.5s 未收到 PING/STATS 判定接收端离线并从扇出移除；接收端 2.5s 无源包进入重连。
 
 ## 端口与网络要求
@@ -80,13 +82,15 @@ Set-Location 'D:/ai工作区/音频同步'
 # 构建正式包（需要 keystore/release-signing.properties）
 .\gradlew.bat --no-daemon :app:assembleRelease
 
-# 运行全部单元测试（15 个测试类，120 项）
+# 运行全部单元测试（15 个测试类，124 项）
 powershell -NoProfile -ExecutionPolicy Bypass -File '.\scripts\run-tests.ps1' -NamesCsv 'ProtocolTest,DiscoveryTest,ClockSyncTest,PlaybackTimelineTest,JitterBufferTest,PlaybackSchedulerTest,ResamplerTest,AdaptiveDelayControllerTest,ReceiverStatsTest,SourceMonitorMathTest,EncoderPumpTest,PcmCodecTest,MultiReceiverLoopbackTest,ReceiverSessionTest,SourceSessionTest'
 ```
 
 说明：工程路径含中文，直接 `gradlew testDebugUnitTest` 会出现 test worker ClassNotFoundException，因此单测用 `scripts/run-tests.ps1`（JUnitCore 直跑 `app/build/classes/kotlin/test` 与 `debugUnitTest` 类目录）执行。
 
 APK 输出：调试包 `app/build/outputs/apk/debug/app-debug.apk`；正式包 `app/build/outputs/apk/release/app-release.apk`（交付副本：`dist/音频同步-v1.0.0.apk`）。
+
+release 包启用 R8 代码裁剪/混淆与资源收缩（`isMinifyEnabled = true`、`isShrinkResources = true`），并移除了未使用的依赖（appcompat、material-icons-extended、未用的 lifecycle/测试协程包等），体积较未压缩版本明显减小。
 
 ### 签名
 
@@ -115,7 +119,7 @@ git log --oneline --decorate                # 查看历史与标签
 2. **发送端**：打开 App → 角色选「发送端：本机采集并接管发声」→ 点「开始会话」→ 首次会依次申请录音/通知权限并弹出系统「开始录制或投射」授权框（Android 14 每次会话都需确认）→ 授权成功后显示「已启动 · 接收端 N」「本机发声接管：等待媒体声…」「当前延迟 D」「编码：Opus 256 kbps」。
 3. 在发送端手机上播放任意音乐/视频（未被 DRM 保护且允许内录的 App）；检测到媒体声后接管状态变为「正在接管」→「已接管」，此时发送端媒体流被静音、由闹钟流延迟发声，调节音量键或音乐 App 内音量条只改变音量大小，不会退出接管。
 4. **接收端**：另一台手机打开 App → 角色选「接收端：接收并同步播放」→ 在自动发现列表点选源设备（或输入发送端界面显示的 IP / IP:端口）→ 点「开始会话」（Android 13+ 首次会先申请通知权限，拒绝仍可连接，仅通知栏不显示）→ 状态「已连接 · 同步中」，指标实时刷新（当前 D、RTT、缓冲帧数、端到端延迟、同步误差等）。
-5. 多台接收端重复第 4 步即可（最多 16 个槽位）。每台设备只能选一个角色，同一设备不能同时开源/收。
+5. 多台接收端重复第 4 步即可（接收端数量不设上限）。**连接设备较多时可能卡顿**：受 Wi-Fi 空口、AP 转发与源端性能影响，建议使用 5GHz 并关闭 AP 隔离，必要时先减少同时连接数排查网络瓶颈。每台设备只能选一个角色，同一设备不能同时开源/收。
 6. 点「停止会话」结束，发送端自动恢复媒体音量，双方释放前台服务、通知与锁。
 7. 建议两台设备都在系统设置里允许后台运行/关闭电池优化（App 底部提供「关闭电池优化（推荐）」入口），降低锁屏或切后台时被系统限制采集/播放的概率。
 
@@ -133,15 +137,15 @@ git log --oneline --decorate                # 查看历史与标签
 
 ## 自适应延迟说明
 
-范围 150–500ms，初值 160ms，**会话级统一**（源端决策，本机接管与所有接收端共用同一个 D）。
+范围 150–3000ms，初值 160ms，**会话级统一**（源端决策，本机接管与所有接收端共用同一个 D）。延迟上限放宽到 3000ms 用于高抖动/多接收端/弱网场景保连续性；D 越大端到端延迟越高，且抖动缓冲占用随 D 增大（默认容量 220 帧 ≈ 4.4s）。
 
 - 接收端每秒上报 STATS（1 秒窗口增量）：
   - `maxTransitMs`：本窗口 AUDIO 帧 `(到达本地时刻 − (captureTsUs − offset))` 的最大值；
   - `jitterMs`：相对窗口最小值的最大偏离；
   - `lateFrames` / `lossFrames` / `underruns` / `bufferedFrames`；
-  - `suggestedDelayMs = clamp(maxTransitMs + 90, 150, 500)`；若本窗口 `lateFrames > 0` 或 `underruns > 0`，则取 `max(suggestedDelayMs, 当前 D + 40)`；否则若 `lossFrames > 0`，取 `max(suggestedDelayMs, 当前 D + 20)`。
+  - `suggestedDelayMs = clamp(maxTransitMs + 90, 150, 3000)`；若本窗口 `lateFrames > 0` 或 `underruns > 0`，则取 `max(suggestedDelayMs, 当前 D + 40)`；否则若 `lossFrames > 0`，取 `max(suggestedDelayMs, 当前 D + 20)`。
 - 源端 `AdaptiveDelayController` 聚合所有活跃接收端取最差：
-  - **快升**：`needed > 当前 D` 且距上次抬升 ≥1s → `newD = min(500, min(needed, D + 40))` 立即生效，epoch+1（每秒最多抬一次，可连续抬升直到满足）；
+  - **快升**：`needed > 当前 D` 且距上次抬升 ≥1s → `newD = min(3000, min(needed, D + 40))` 立即生效，epoch+1（每秒最多抬一次，可连续抬升直到满足；从 160ms 升到 3000ms 最多约 71 秒）；
   - **慢降**：所有接收端 `suggested ≤ max(150, 当前 D − 60)` 且迟到/欠载/丢包均为 0 连续达 9 秒 → `newD = max(150, D − 20)`，epoch+1 并重置稳定计时；D 变化后接收端清空当前 STATS 窗口事件计数，避免旧窗口事件继续抬高延迟；
   - 其余情况保持 D 不变。
 - 变化时源端立即向所有接收端单播 SET_DELAY(delayMs, delayEpoch)，同时 HELLO_ACK 与 PONG 都携带当前 D/epoch，丢包也能自动收敛；接收端仅接受 epoch ≥ 本地的更新。
@@ -172,13 +176,15 @@ git log --oneline --decorate                # 查看历史与标签
 以下场景无法在模拟器中完成真实验证，需在真机上逐项验收：
 
 - 发送端 + 1 接收端：接管后两端同时出声，听感无明显回声/错位；音量加/减（前台与后台音乐 App 前台）只改变音量、不退出接管；停止会话恢复媒体音量。
-- 1 源 + 2/3 接收端：多端同步，稳态调度偏差 ≤ 20ms（UI 指标）。
-- 弱网/抖动：人为制造 Wi-Fi 干扰或距离，观察 D 自动抬升与回落，音频不中断或快速恢复。
+- 1 源 + 2/3 接收端：多端同步，稳态调度偏差 ≤ 20ms（UI 指标）；再逐步增加连接数（如 8–16 台）观察是否出现卡顿、延迟抬升或丢帧（连接设备较多时可能卡顿，属现场 Wi-Fi/性能限制）。
+- 弱网/抖动：人为制造 Wi-Fi 干扰或距离，观察 D 自动抬升与回落，音频不中断或快速恢复；高抖动下确认 D 可超过 500ms 直至 3000ms 上限。
 - 稳定性：连续播放 30 分钟无崩溃、无持续卡顿；锁屏/切后台正常；接收端断 Wi-Fi 后 3 秒内重连；源端重启后接收端自动恢复；停止/重开多次不泄漏不静音残留。
 
 ## 已知限制
 
 - 同一台设备只能运行一个角色，不能同时开源/收。
+- 接收端数量不设硬上限，但**连接设备较多时可能卡顿**：Wi-Fi 空口（源端→AP→各接收端）与 AP 转发压力、单接收端抖动都会随连接数放大，并可能把会话级延迟 D 整体抬高；实际稳定数量需按现场网络与设备实测。
+- 延迟上限放宽到 3000ms 后，弱网/拥塞时 D 可能被自动抬到较大值（端到端延迟增加、缓冲占用增大到最长约 4.4s）；若不需要高延迟，可改善 Wi-Fi 环境让 D 自动慢降。
 - DRM 保护内容、或 App 设置了 `allowAudioPlaybackCapture=false` 时系统不允许内录，发送端会停留在「等待媒体声…」或判定「无法接管或已恢复」（系统限制，无法绕过）。
 - 明文 UDP 无加密与鉴权，仅供可信局域网使用；同网段设备可收发/干扰流量。
 - 自动发现依赖广播；AP 隔离、VPN、部分企业网络会阻断广播，需手动输入 IP。
@@ -192,11 +198,13 @@ git log --oneline --decorate                # 查看历史与标签
 ### v1.0.0 正式版（转正：工程整理 + release 签名 + 版本管理基线）
 
 - 身份：应用名改为「音频同步」；包名保持 `com.audiostream.minisync`；versionName 1.0.0 / versionCode 4（大于已发布的 1.0.2 / 3，可覆盖安装）。
+- 发布前调整（版本号不变）：① 接收端连接数量移除 16 台上限，改为动态槽位（受协议 peerId 1..65534 约束；连接较多时可能卡顿，已写入发布说明）；② 会话级延迟上限由 500ms 放宽到 3000ms，接收端抖动缓冲扩大到 220 帧（≈4.4s）、源端本机接管待播队列由 32 帧扩大到 200 帧（覆盖 3000ms + 1s 余量，避免大延迟时本机无声）；③ release 启用 R8 代码裁剪与资源收缩并移除未使用依赖，正式包体积由 41.1MB 降至 1.73MB（约 -95.8%）；④ 全部主源码与测试补充中文注释（39 个主源码文件、15 个测试类均有文件/类/函数级注释）。
 - 工程：工程根目录即本仓库（`app/`、`scripts/`、`gradlew` 等）；旧版 v0.24 工程已删除，源码与工程文件归档在 `.archive/`（系统回收站亦可还原）。
 - 签名：新增 release keystore（`keystore/release.jks`，alias `audio-sync`），正式包 `dist/音频同步-v1.0.0.apk`；keystore 与密码文件不入库。
 - 版本管理：建立本地 Git 仓库（`main`）、`.gitignore`、`CHANGELOG.md`、`docs/RELEASE.md`，并打 `v1.0.0` 标签。
-- 验证：`:app:assembleRelease` 与 `:app:assembleDebug` 成功；15 个测试类 120 项 JVM 单测全部通过（`OK (120 tests)`）；`:app:lintDebug` 0 errors / 13 warnings；正式包经 `apksigner verify` 校验通过。
-- 正式包：`dist/音频同步-v1.0.0.apk`（41,121,256 bytes，SHA256 `D1D3F797CC67233CFDFD3D5EABEBC381C89AA22DC0C8741F0810A4D7B04BD68A`，release 签名，versionName 1.0.0 / versionCode 4，label「音频同步」，`apksigner verify` 通过）。
+- 验证：`:app:assembleRelease` 与 `:app:assembleDebug` 成功；15 个测试类 **124 项** JVM 单测全部通过（`OK (124 tests)`，新增无上限连接、3000ms 延迟钳位/快升、220 帧缓冲容量等用例）；`:app:lintDebug` 0 errors / 13 warnings；正式包经 `apksigner verify` 校验通过。
+- 模拟器冒烟（emulator API 30，release 包）：安装成功、冷启动 1.7s、界面显示「音频同步 v1.0.0」、切换接收端、启动接收端前台服务（`isForeground=true`）、停止会话后服务销毁，全程无崩溃（仅验证 R8 压缩后的运行链路，不代表真机声学同步结论）。
+- 正式包：`dist/音频同步-v1.0.0.apk`（**1,731,221 bytes**，SHA256 `B561061B052B9131FBBAAF27249C66187ACE26021BB4EB80DED77E453CA03770`，release 签名，versionName 1.0.0 / versionCode 4，label「音频同步」，`apksigner verify` 通过；未压缩基线为 41,121,256 bytes）。
 - 真机：沿用 Mini 1.0.2 的真机验收结论（用户实机验证通过：同步与接管表现正常）。
 
 ### Mini 1.0.2（全量缺陷修复，按「能修的全修」，正式版前身）
@@ -248,7 +256,7 @@ git log --oneline --decorate                # 查看历史与标签
     - 重新启动源端并授权后，接收端自动恢复「已连接 · 同步中」，源端恢复「已启动 · 接收端 1」；
     - 停止两端后 `dumpsys activity services` 与 `dumpsys notification` 均无该应用残留，UI 回到「未启动」、D 160ms、计数清零；两端 `logcat -b crash` 无 FATAL/崩溃。
     - 说明：最终 APK 走 Opus 路径，在该模拟器上软件 Opus 编码器过慢（见下），接收端缓冲帧数基本为 0–1、无法形成实际播放，因此「实时音频播放 / 同步误差刷新 / 自适应延迟回落」未在最终 APK 的模拟器测试中覆盖。
-  - 已验证（临时强制 ADPCM 构建，仅用于模拟器全速率验证，未包含在最终 APK 中）：接收端全速率解码/播放管线（rx≈48 帧/s、played≈47 帧/s、loss=0；启动阶段 under=1；接收端界面在前台软件渲染时约 10 帧/s 迟到，切到后台后 11s 内仅约 9 帧迟到，即 <1 帧/s）、自适应延迟由 160ms 快速抬升到 500ms、界面指标刷新（同步误差读数约 65ms）、中继断流后重连重新握手、停止会话后资源释放。
+  - 已验证（临时强制 ADPCM 构建，仅用于模拟器全速率验证，未包含在最终 APK 中）：接收端全速率解码/播放管线（rx≈48 帧/s、played≈47 帧/s、loss=0；启动阶段 under=1；接收端界面在前台软件渲染时约 10 帧/s 迟到，切到后台后 11s 内仅约 9 帧迟到，即 <1 帧/s）、自适应延迟由 160ms 快速抬升到当时上限 500ms、界面指标刷新（同步误差读数约 65ms）、中继断流后重连重新握手、停止会话后资源释放。
   - 未验证 / 环境限制：模拟器无真实音频输出与扬声器，无法验证真实声学同步与听感；该模拟器上软件 Opus 编码器（`c2.android.opus.encoder`，complexity=10）单帧耗时约 50ms+（仅约 15 帧/s，远低于实时的 50 帧/s），且无音频设备时采集时钟约 40 帧/s，因此在模拟器上 Opus 路径只能验证握手/时钟同步/状态/重连与停止清理，实时流畅播放、稳定 ≤20ms 同步误差与自适应延迟「慢降」回落需真机验收（模拟器源端会因此出现较多「丢帧」计数，属环境性能所致）；双模拟器经中继无法验证 UDP 广播自动发现（改用中继手动地址）；真机 Opus 实时编码/解码、本机发声与音量接管（WAITING→ACTIVE/VERIFYING）、Android 14 真机 MediaProjection/解码器行为、多接收端真实 Wi‑Fi 场景均留待真机验收。
 - v1.0.0 / v1.0.1 修复的真实缺陷：
   1. **Opus 编码器输出 PTS 不可信**：诊断发现源端 `c2.android.opus.encoder` 输出 `bufferInfo.presentationTimeUs` 按“首帧 + 20ms×输出序号”合成，与真实采集时间脱节且编码偏慢时持续漂移，导致接收端 transit 巨大、全部判迟到。修复：`OpusEncoder` 使用输入时间戳 FIFO，按顺序把真实采集时间回填给输出帧，FIFO 为空时回退 codec PTS；`OpusDecoder` 不使用 FIFO，直接使用 MediaCodec 解码输出继承的输入 PTS（见第 4 条）。

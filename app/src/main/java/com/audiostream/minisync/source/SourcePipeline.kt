@@ -22,40 +22,59 @@ class SourcePipeline(
     private val udpPort: UdpPort,
     private val format: AudioCodec.Format = DEFAULT_FORMAT,
 ) {
+    /** 采集帧拷贝及其采集时间戳（用于封装音频包时间轴）。 */
     private class CapturedFrame(val data: ByteArray, val size: Int, val captureTsUs: Long)
 
+    // 保护采集队列与 currentFrame 槽位的互斥锁：采集线程写入，编码线程读取
     private val lock = Any()
+    // 采集线程投递的有界帧队列（容量 MAX_CAPTURE_QUEUE），满时丢最旧并计入 captureDropped
     private val captureQueue = ArrayDeque<CapturedFrame>()
+    // 编码线程当前处理的帧：输入槽不可用时保留重试，不丢帧
     private var currentFrame: CapturedFrame? = null
 
+    // 当前音频编码器（Opus 优先，失败/异常回退 ADPCM）；编码线程创建与替换，stop() 释放
     private var encoder: AudioCodec? = null
+    // 输出音频包序号，每会话从 0 递增
     private var seq = 0L
+    // 本会话是否已尝试过重建 Opus：只允许重建一次，再失败直接切 ADPCM
     private var rebuildAttempted = false
+    // 切换/重建编码器时的输出积压丢弃计数基线，backlogDropped 按基线折算
     private var backlogBase = 0L
 
+    // 编码线程运行标志与线程引用
     @Volatile private var running = false
     private var thread: Thread? = null
 
+    // 以下为跨线程读取的编码信息与统计字段（@Volatile 保证可见性）
     @Volatile var codecName: String = "Opus"
         private set
     @Volatile var bitrateKbps: Int = format.bitrate / 1000
         private set
+    // 当前编码器是否为 ADPCM（决定 AUDIO 包 flags 标记）
     @Volatile var isAdpcm: Boolean = false
         private set
+    // 成功入队发送的编码帧数
     @Volatile var encodedFrames: Long = 0L
         private set
+    // 发送队列拒收导致的编码帧丢弃数
     @Volatile var encodedDropped: Long = 0L
         private set
+    // 采集队列满而被挤出丢弃的帧数
     @Volatile var captureDropped: Long = 0L
         private set
+    // 编码器输出积压丢弃帧数（按切换基线与编码器内部计数折算）
     @Volatile var backlogDropped: Long = 0L
         private set
+    // Opus 初始化失败或运行中异常而回退 ADPCM 的累计次数
     @Volatile var fallbackCount: Long = 0L
         private set
+    // 编码器重建/切换的累计次数
     @Volatile var codecRebuilds: Long = 0L
         private set
+    // 总丢帧数 = 采集队列丢弃 + 输出发送失败 + 编码积压丢弃
     val droppedFrames: Long get() = captureDropped + encodedDropped + backlogDropped
 
+    /** 启动源端音频管线：重置统计与序号、创建初始编码器并启动高优先级编码线程。 */
     fun start(): Boolean {
         synchronized(lock) {
             if (running) return true
@@ -82,6 +101,7 @@ class SourcePipeline(
         return true
     }
 
+    /** 优先创建 Opus 编码器；初始化失败则释放并回退到 ADPCM，同时累加回退计数。 */
     private fun createInitialEncoder(): AudioCodec {
         val opus = OpusEncoder(format)
         if (opus.init()) {
@@ -97,6 +117,7 @@ class SourcePipeline(
         return adpcm
     }
 
+    /** 按编码器实际类型刷新对外展示的编码名、码率与 ADPCM 标记。 */
     private fun applyEncoderInfo(enc: AudioCodec) {
         if (enc is OpusEncoder) {
             codecName = "Opus"
@@ -109,6 +130,7 @@ class SourcePipeline(
         }
     }
 
+    /** 采集线程投递一帧：拷贝数据后有界入队，队满丢最旧帧并计数；未运行时忽略。 */
     fun onCapturedFrame(data: ByteArray, size: Int, captureTsUs: Long) {
         if (!running) return
         val safeSize = size.coerceIn(0, data.size)
@@ -124,6 +146,7 @@ class SourcePipeline(
         }
     }
 
+    /** 编码线程主循环：约每 2ms 执行一步编码并排空输出，捕获异常保证线程存活。 */
     private fun encodeLoop() {
         while (running) {
             try {
@@ -139,6 +162,7 @@ class SourcePipeline(
         }
     }
 
+    /** 单步编码：检查编码器健康、取当前帧喂入 EncoderPump 并排空输出；输入槽不可用时保留当前帧重试。 */
     private fun encodeStep() {
         var enc = encoder ?: return
         if (enc.isBroken) {
@@ -150,6 +174,7 @@ class SourcePipeline(
         }
         val frame = currentFrame
         if (frame != null) {
+            // EncoderPump 先排空输出再喂入输入；feedInput 返回 false 时 currentFrame 保留到下轮重试
             val pump = EncoderPump(
                 drain = { drainOutputs(enc) },
                 feedInput = {
@@ -166,21 +191,26 @@ class SourcePipeline(
         }
     }
 
+    /** 排空编码器全部输出：封装为 AUDIO 包（递增序号、采集时间戳与 ADPCM 标志）并尝试扇出发送。 */
     private fun drainOutputs(enc: AudioCodec) {
         while (true) {
             val out = enc.pollOutput() ?: break
             val payload = if (out.data.size == out.size) out.data else out.data.copyOf(out.size)
+            // flags bit0 标记 ADPCM，供接收端选择解码方式
             val flags = if (enc.isAdpcm) Protocol.FLAG_ADPCM else 0
             val packet = session.buildAudioPacket(seq++, out.captureTimestampUs, flags, payload)
+            // 发送队列拒收时计入 encodedDropped，不阻塞编码线程
             if (udpPort.enqueueFanout(packet, packet.size)) {
                 encodedFrames++
             } else {
                 encodedDropped++
             }
         }
+        // 以编码器切换时的基线折算当前输出积压丢弃数
         backlogDropped = backlogBase + enc.outputBacklogDropped
     }
 
+    /** 处理编码器异常：释放旧实例；Opus 首次异常先重建一次，仍失败或 ADPCM 异常则切换/重建 ADPCM 兜底。 */
     private fun handleBroken(old: AudioCodec) {
         if (old !== encoder) return
         encoder = null
@@ -190,6 +220,7 @@ class SourcePipeline(
         }
         // stop() 并发时不再重建，避免新编码器在 stop 释放后赋值造成泄漏
         if (!running) return
+        // 仅 Opus 允许先尝试重建一次；ADPCM 异常直接重建 ADPCM 兜底
         val wasAdpcm = old.isAdpcm
         if (!wasAdpcm && !rebuildAttempted) {
             rebuildAttempted = true
@@ -223,6 +254,7 @@ class SourcePipeline(
         AppLog.w(TAG, "编码器切换为 ADPCM 兜底")
     }
 
+    /** 停止编码线程、清空采集队列并释放当前编码器。 */
     fun stop() {
         running = false
         try {
@@ -232,6 +264,7 @@ class SourcePipeline(
         } catch (_: Throwable) {
         }
         thread = null
+        // 清空尚未编码的采集帧与当前帧槽
         synchronized(lock) {
             captureQueue.clear()
             currentFrame = null
@@ -244,10 +277,14 @@ class SourcePipeline(
         AppLog.i(TAG, "源端管线已停止：编码帧=$encodedFrames 丢帧=$droppedFrames 编码=$codecName")
     }
 
+    /** 日志 TAG、采集队列容量、ADPCM 展示码率与默认音频格式。 */
     companion object {
         private const val TAG = "SourcePipeline"
+        // 采集帧队列容量上限，超出时丢弃最旧帧
         private const val MAX_CAPTURE_QUEUE = 16
+        // ADPCM 兜底编码的展示码率（kbps）
         private const val ADPCM_BITRATE_KBPS = 384
+        // 默认音频格式：固定采样率、立体声、帧长与 Opus 目标码率（与协议一致）
         val DEFAULT_FORMAT = AudioCodec.Format(
             sampleRate = 48_000,
             channelCount = 2,

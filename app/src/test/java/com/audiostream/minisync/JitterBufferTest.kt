@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 抖动缓冲测试：排序、去重、容量溢出、迟到/过期丢弃与异常序号拒绝。 */
 class JitterBufferTest {
 
     private fun frame(seq: Long, ts: Long, flags: Int = 0): JitterBuffer.Frame =
@@ -52,6 +53,18 @@ class JitterBufferTest {
         assertEquals(44L, seqs.last())
         // 被挤掉的最旧帧不能再重入
         assertFalse(jb.offer(frame(0, 2_000_000L)))
+    }
+
+    @Test
+    fun defaultCapacity_coversMaxDelay3000ms() {
+        val jb = JitterBuffer()
+        assertEquals(220, jb.maxFrames)
+        // 151 帧 = 3020ms（3000ms 最大延迟 + 1 帧余量）应全部容纳、不触发溢出
+        for (i in 0 until 151) {
+            assertTrue(jb.offer(frame(i.toLong(), 2_000_000L + i * 20_000L)))
+        }
+        assertEquals(151, jb.size())
+        assertEquals(0L, jb.overflowDrops)
     }
 
     @Test

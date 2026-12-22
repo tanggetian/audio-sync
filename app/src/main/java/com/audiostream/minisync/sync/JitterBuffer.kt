@@ -4,14 +4,17 @@ package com.audiostream.minisync.sync
  * 接收端抖动缓冲（纯逻辑）。
  * - 按 captureTsUs 升序插入（UDP 乱序重排），同 seq 重复丢弃；
  * - 拒绝越界或单次跳变超限的 seq（防止伪造/溢出序号毒化高水位）；
- * - 容量 40 帧（按 500ms 最大会话延迟 + 余量预留），满则丢最旧（保新弃旧）；
+ * - 默认容量 220 帧（按 3000ms 最大会话延迟 + 抖动余量预留，20ms/帧 ≈ 4.4s），满则丢最旧（保新弃旧）；
  * - pollDue 按理想播放时刻（减去解码提前量）取出；超过 80ms 迟到容差的帧丢弃并计 lateDrops；
  * - discardExpired 在 D 减小/快速对齐时丢弃已过期帧（idealPlay <= now），计 expiredDrops 不计 lateDrops。
  */
 class JitterBuffer(
-    val maxFrames: Int = 40,
+    /** 缓冲容量（帧数）；默认值需覆盖最大会话延迟 D=3000ms 及抖动余量。 */
+    val maxFrames: Int = 220,
+    /** 超过 idealPlay + 该容差仍未取走的帧判为迟到并丢弃。 */
     val lateToleranceUs: Long = PlaybackTimeline.MAX_LATE_US,
 ) {
+    /** 缓冲中的一帧音频（携带原始采集时间戳、序号与负载）。 */
     data class Frame(
         val seq: Long,
         val captureTsUs: Long,
@@ -20,29 +23,46 @@ class JitterBuffer(
         val arrivalUs: Long,
     )
 
+    /** 已入队帧，按 captureTsUs 升序（同时间戳按 seq）排列。 */
     private val frames = ArrayList<Frame>(maxFrames)
+
+    /** 已取出/丢弃的最大 seq，用于拒绝回灌的旧帧。 */
     private var maxRemovedSeq: Long = -1L
+
+    /** 已见最大 seq，用于拒绝单次跳变过大的异常序号。 */
     private var maxSeenSeq: Long = -1L
 
+    /** 容量溢出丢弃帧数。 */
     @Volatile
     var overflowDrops: Long = 0L
         private set
+
+    /** 超过迟到容差被丢弃的帧数（会导致自适应延迟抬升）。 */
     @Volatile
     var lateDrops: Long = 0L
         private set
+
+    /** 重复/已移除序号被拒绝的次数。 */
     @Volatile
     var duplicateDrops: Long = 0L
         private set
+
+    /** 成功取出交给解码/播放的帧数。 */
     @Volatile
     var polledFrames: Long = 0L
         private set
+
+    /** 因 D 减小或快速对齐而过期丢弃的帧数（不计迟到）。 */
     @Volatile
     var expiredDrops: Long = 0L
         private set
+
+    /** 序号越界或单次跳变过大被拒绝的次数。 */
     @Volatile
     var invalidSeqDrops: Long = 0L
         private set
 
+    /** 入队一帧：拒绝非法/重复/旧序号，按采集时间插入，超容量丢最旧。返回是否接受。 */
     @Synchronized
     fun offer(frame: Frame): Boolean {
         if (frame.seq < 0L || frame.seq > MAX_SEQ) {
@@ -84,6 +104,7 @@ class JitterBuffer(
         return true
     }
 
+    /** 查看队首帧（不移除），无帧返回 null。 */
     @Synchronized
     fun peek(): Frame? = frames.firstOrNull()
 
@@ -142,6 +163,7 @@ class JitterBuffer(
         return dropped
     }
 
+    /** 清空缓冲并重置序号高水位（新会话/重连时调用）。 */
     @Synchronized
     fun clear() {
         frames.clear()
@@ -149,6 +171,7 @@ class JitterBuffer(
         maxSeenSeq = -1L
     }
 
+    /** 清零所有统计计数（新会话时调用）。 */
     @Synchronized
     fun resetStats() {
         overflowDrops = 0L
@@ -159,14 +182,19 @@ class JitterBuffer(
         invalidSeqDrops = 0L
     }
 
+    /** 当前缓冲帧数。 */
     @Synchronized
     fun size(): Int = frames.size
 
+    /** 当前缓冲内 seq 列表（按播放顺序，供测试/诊断）。 */
     @Synchronized
     fun snapshotSeqs(): List<Long> = frames.map { it.seq }
 
     companion object {
+        /** 合法 seq 上限（协议 seq 为非负 Int 范围）。 */
         const val MAX_SEQ = 0x7FFF_FFFFL
+
+        /** 单次允许的 seq 跳变上限（500 帧 = 10s），超过视为异常序号拒绝。 */
         const val MAX_SEQ_JUMP = 500L
     }
 }

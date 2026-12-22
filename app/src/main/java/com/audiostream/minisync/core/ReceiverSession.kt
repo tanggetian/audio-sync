@@ -16,20 +16,29 @@ import java.net.InetSocketAddress
  * - 仅接受来自源 IP 的包（忽略端口，兼容中继/多网卡），严格校验 sessionId/peerId/dstId。
  */
 class ReceiverSession(
+    /** 本机 16 字节设备 ID（HELLO 中上报，源端按此识别同一设备并复用槽位）。 */
     val deviceId: ByteArray,
+    /** 源端音频/控制地址。 */
     private val sourceAddr: InetSocketAddress,
+    /** 本机监听音频端口（HELLO 中告知源端）。 */
     private val localPort: Int,
+    /** 发送 UDP 包的回调（由 UdpPort 注入）。 */
     private val send: (ByteArray, InetSocketAddress) -> Unit,
+    /** 单调时钟（us），测试可注入假时钟。 */
     private val clock: () -> Long = { MonotonicClock.nowUs() },
+    /** 期望延迟（HELLO 中上报，仅作偏好参考，最终由源端统一决策）。 */
     private val preferredDelayMs: Int = 0,
+    /** 抖动缓冲（默认容量覆盖最大延迟 3000ms，测试可注入自定义实例）。 */
     private val jitter: JitterBuffer = JitterBuffer(),
 ) {
+    /** 会话状态：连接中 → 已连接 → 重连中（重连成功后回到已连接）。 */
     enum class State(val displayName: String) {
         CONNECTING("连接中"),
         CONNECTED("已连接 · 同步中"),
         RECONNECTING("重连中"),
     }
 
+    /** 接收端状态快照，供 UI 与状态发布读取（全部字段为会话累计/当前值）。 */
     data class Snapshot(
         val state: State,
         val sessionId: Long,
@@ -52,10 +61,16 @@ class ReceiverSession(
         val sessionGeneration: Int,
     )
 
+    /** 待响应的 PING 记录：t1 用于匹配 PONG 回显，sentUs 用于超时清理。 */
     private class PingEntry(val t1: Long, val sentUs: Long)
 
+    /** 时钟同步器（NTP 风格，输出源时钟 - 本地时钟的 offset 估计）。 */
     private val clockSync = ClockSync()
+
+    /** 1 秒窗口统计与累计统计。 */
     private val stats = ReceiverStats()
+
+    /** 已发出但尚未收到 PONG 的 PING 队列。 */
     private val pendingPings = ArrayDeque<PingEntry>()
 
     private var state = State.CONNECTING
@@ -65,26 +80,42 @@ class ReceiverSession(
     private var delayEpoch = 0L
     private var isAdpcm = false
 
+    /** 最近一次收到源端合法包的时间（重连超时判定）。 */
     private var lastSourcePacketUs = 0L
+
+    /** 最近一次收到音频帧的时间（源端可能只发控制包不发音频，单独判定）。 */
     private var lastAudioFrameUs = 0L
     private var lastHelloSentUs = 0L
     private var lastPingSentUs = 0L
     private var lastStatsSentUs = 0L
+
+    /** 本次连接建立时间（用于时钟 5s 未就绪超时重连判定）。 */
     private var connectedAtUs = 0L
+
+    /** 播放器输出延迟估计（us），用于理想播放时刻补偿与过期判定。 */
     private var lastSinkLatencyUs = 0L
 
     private var receivedFrames = 0L
     private var playedFrames = 0L
     private var reconnectCount = 0
+
+    /** 会话代际号：每次新会话/重连递增，播放层据此重置播放器/解码器状态。 */
     private var sessionGeneration = 0
+
+    /** 新会话首次时钟就绪时是否执行快速对齐（丢弃已过期帧并清空播放队列）。 */
     private var fastAlign = false
     private var lastSuggestedDelayMs = 0
     private var lastWindowJitterMs = 0
     private var lastWindowMaxTransitMs = 0
+
+    /** 已同步到 ReceiverStats 的 jitter.lateDrops 基线，用于增量上报迟到帧。 */
     private var syncedJitterLateDrops = 0L
+
+    /** 在此时间之前不计欠载（D 刚抬升后的短暂空档抑制）。 */
     private var underrunSuppressUntilUs = Long.MIN_VALUE / 2
     private var droppedPackets = 0L
 
+    /** 启动/重置会话：清空全部状态并立即发送 HELLO。 */
     @Synchronized
     fun start(nowUs: Long = clock()) {
         state = State.CONNECTING
@@ -119,6 +150,9 @@ class ReceiverSession(
         sendHello(nowUs)
     }
 
+    /**
+     * 入口：校验源 IP 后解码分发。HELLO_ACK 始终处理；其余包要求已连接且 sessionId/peerId 匹配。
+     */
     @Synchronized
     fun onPacket(data: ByteArray, length: Int, from: InetSocketAddress) {
         if (!sameSourceIp(from)) {
@@ -153,12 +187,17 @@ class ReceiverSession(
         }
     }
 
+    /** 仅比较源 IP（忽略端口），兼容中继/多网卡地址变化。 */
     private fun sameSourceIp(from: InetSocketAddress): Boolean {
         val expected = sourceAddr.address ?: return false
         val actual = from.address ?: return false
         return expected.address.contentEquals(actual.address)
     }
 
+    /**
+     * 处理 HELLO_ACK：校验会话/peerId 后建立或更新连接。
+     * 新会话会重置时钟、抖动缓冲、统计与延迟并递增 sessionGeneration，然后立即发 PING。
+     */
     private fun handleHelloAck(pkt: Packet, now: Long) {
         if (pkt.sessionId == 0L ||
             pkt.peerId != Protocol.SOURCE_PEER_ID ||
@@ -218,6 +257,7 @@ class ReceiverSession(
         }
     }
 
+    /** 处理 AUDIO：先入抖动缓冲，仅被接受的帧才更新活跃时间/丢包统计/到达时延与接收计数。 */
     private fun handleAudio(pkt: Packet, now: Long) {
         if (pkt.dstId != myPeerId && pkt.dstId != Protocol.BROADCAST_ID) {
             droppedPackets++
@@ -249,6 +289,7 @@ class ReceiverSession(
         receivedFrames++
     }
 
+    /** 处理 PONG：匹配待响应 PING，喂入时钟同步器，并顺带应用源端携带的 D/epoch。 */
     private fun handlePong(pkt: Packet, now: Long) {
         if (pkt.dstId != myPeerId) {
             droppedPackets++
@@ -273,6 +314,7 @@ class ReceiverSession(
         applyDelay(now, pong.delayMs, pong.delayEpoch)
     }
 
+    /** 处理 SET_DELAY：应用源端下发的会话级延迟与版本号。 */
     private fun handleSetDelay(pkt: Packet, now: Long) {
         if (pkt.dstId != myPeerId) {
             droppedPackets++
@@ -287,6 +329,10 @@ class ReceiverSession(
         applyDelay(now, d.delayMs, d.delayEpoch)
     }
 
+    /**
+     * 应用会话级延迟：忽略旧 epoch；D 变化后重置当前统计窗口事件计数。
+     * D 减小时立即丢弃已过期缓冲帧（不计迟到），D 增大时短暂抑制欠载统计。
+     */
     private fun applyDelay(now: Long, newDelayMs: Int, newEpoch: Long) {
         if (newEpoch < delayEpoch) return
         val clamped = newDelayMs.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
@@ -306,6 +352,10 @@ class ReceiverSession(
         }
     }
 
+    /**
+     * 周期任务（由 SyncEngine 控制循环约每 20ms 调用）：连接阶段按 300ms 重发 HELLO；
+     * 已连接阶段检查源端超时/时钟同步超时、按频率发 PING（未就绪 50ms，就绪后 1s）与每秒 STATS。
+     */
     @Synchronized
     fun onTick(nowUs: Long = clock()) {
         when (state) {
@@ -338,6 +388,7 @@ class ReceiverSession(
         }
     }
 
+    /** 进入重连：清空会话/缓冲/时钟/统计状态并立即开始重发 HELLO。 */
     private fun enterReconnect(nowUs: Long) {
         state = State.RECONNECTING
         sessionId = 0L
@@ -368,6 +419,7 @@ class ReceiverSession(
         sendHello(nowUs)
     }
 
+    /** 发送 HELLO（sessionId=0、未分配 peerId）。 */
     private fun sendHello(nowUs: Long) {
         val payload = HelloPayload.encode(
             HelloPayload(
@@ -388,6 +440,7 @@ class ReceiverSession(
         send(msg, sourceAddr)
     }
 
+    /** 发送 PING 并记录 t1 待响应。 */
     private fun sendPing(nowUs: Long) {
         prunePendingPings(nowUs)
         pendingPings.addLast(PingEntry(nowUs, nowUs))
@@ -402,6 +455,7 @@ class ReceiverSession(
         send(msg, sourceAddr)
     }
 
+    /** 结算当前 1 秒窗口并向源端发送 STATS（含建议延迟）。 */
     private fun sendStats(nowUs: Long) {
         syncLateLocked()
         stats.setBufferedFrames(jitter.size())
@@ -432,12 +486,14 @@ class ReceiverSession(
         send(msg, sourceAddr)
     }
 
+    /** 移除超过 PING_VALID_US 仍未收到 PONG 的待响应记录。 */
     private fun prunePendingPings(nowUs: Long) {
         while (pendingPings.isNotEmpty() && nowUs - pendingPings.first().sentUs > PING_VALID_US) {
             pendingPings.removeFirst()
         }
     }
 
+    /** 把抖动缓冲新增的迟到丢弃增量同步进统计（需持有会话锁）。 */
     private fun syncLateLocked() {
         val current = jitter.lateDrops
         if (current > syncedJitterLateDrops) {
@@ -447,6 +503,7 @@ class ReceiverSession(
         }
     }
 
+    /** 取出到解码时刻的帧（扣除解码提前量）；时钟未就绪或未连接返回 null。 */
     @Synchronized
     fun pollDueFrame(nowUs: Long, sinkOutputLatencyUs: Long = 0L): JitterBuffer.Frame? {
         if (!canPlay()) return null
@@ -461,9 +518,11 @@ class ReceiverSession(
         return frame
     }
 
+    /** 查看抖动缓冲队首帧（不移除）。 */
     @Synchronized
     fun peekFrame(): JitterBuffer.Frame? = jitter.peek()
 
+    /** 丢弃已过期缓冲帧（D 减小/快速对齐），返回丢弃数；时钟未就绪时不处理。 */
     @Synchronized
     fun discardExpired(nowUs: Long, sinkOutputLatencyUs: Long = 0L): Int {
         if (!clockSync.isReady()) return 0
@@ -477,6 +536,7 @@ class ReceiverSession(
         return dropped
     }
 
+    /** 时钟就绪后消费一次快速对齐标志；未就绪时保留标志等待下次 tick。 */
     @Synchronized
     fun consumeFastAlign(): Boolean {
         // 时钟未就绪时保留标志，避免新会话握手竞态下提前清空导致快速对齐失效
@@ -485,18 +545,23 @@ class ReceiverSession(
         return true
     }
 
+    /** 是否满足播放条件（已连接且时钟同步就绪）。 */
     @Synchronized
     fun canPlay(): Boolean = state == State.CONNECTED && clockSync.isReady()
 
+    /** 当前时钟偏移估计（源时钟 - 本地时钟，us）。 */
     @Synchronized
     fun offsetUs(): Long = clockSync.offsetUs()
 
+    /** 当前会话延迟 D（us）。 */
     @Synchronized
     fun delayUs(): Long = delayMs * 1000L
 
+    /** 当前会话延迟 D（ms）。 */
     @Synchronized
     fun delayMs(): Int = delayMs
 
+    /** 记录一次欠载（D 刚抬升的抑制期内忽略）。 */
     @Synchronized
     fun noteUnderrun() {
         val now = clock()
@@ -526,14 +591,17 @@ class ReceiverSession(
         stats.onLateFrames(count)
     }
 
+    /** 抖动缓冲溢出丢弃累计数（供播放层增量同步到统计）。 */
     @Synchronized
     fun jitterOverflowDrops(): Long = jitter.overflowDrops
 
+    /** 更新播放器输出延迟估计（us），用于过期判定与理想播放时刻补偿。 */
     @Synchronized
     fun noteSinkLatencyUs(latencyUs: Long) {
         lastSinkLatencyUs = latencyUs.coerceAtLeast(0L)
     }
 
+    /** 生成状态快照（先把抖动缓冲迟到计数同步进统计）。 */
     @Synchronized
     fun snapshot(): Snapshot {
         syncLateLocked()
@@ -561,6 +629,7 @@ class ReceiverSession(
         )
     }
 
+    /** 停止会话并清理全部运行状态（延迟/时钟/缓冲/统计与各时间戳全部复位）。 */
     @Synchronized
     fun stop() {
         state = State.CONNECTING
@@ -593,16 +662,26 @@ class ReceiverSession(
 
     companion object {
         private const val TAG = "ReceiverSession"
+        /** HELLO 重发间隔。 */
         const val HELLO_RETRY_US = 300_000L
+        /** 时钟就绪后的 PING 间隔。 */
         const val PING_INTERVAL_US = 1_000_000L
+        /** 时钟未就绪时的快速 PING 间隔（缩短启动窗口）。 */
         const val FAST_PING_INTERVAL_US = 50_000L
+        /** 已连接但超过该时间时钟仍未就绪则重连。 */
         const val CLOCK_READY_TIMEOUT_US = 5_000_000L
+        /** STATS 上报周期。 */
         const val STATS_INTERVAL_US = 1_000_000L
+        /** 超过该时间未收到源端合法包或音频帧则进入重连。 */
         const val SOURCE_TIMEOUT_US = 2_500_000L
+        /** D 抬升后抑制欠载统计的时长。 */
         const val UNDERRUN_SUPPRESS_US = 120_000L
+        /** PING 等待 PONG 的最大有效期。 */
         const val PING_VALID_US = 5_000_000L
         private const val INITIAL_DELAY_MS = 160
         private const val MIN_DELAY_MS = 150
-        private const val MAX_DELAY_MS = 500
+
+        /** 会话延迟上限，与 AdaptiveDelayController.MAX_DELAY_MS 保持一致（协议 delayMs 为 u16）。 */
+        private const val MAX_DELAY_MS = 3000
     }
 }

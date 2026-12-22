@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 真实 UDP 回环集成测试：1 源 + 多接收端。
  * 共享模拟时钟按 20ms 步进，每步 sleep 3ms 让 socket 线程投递。
  */
+/** 真实 UDP 回环测试：多接收端扇出、定向控制隔离、重连与 SET_DELAY 传播。 */
 class MultiReceiverLoopbackTest {
 
     private val sharedNow = AtomicLong(0)

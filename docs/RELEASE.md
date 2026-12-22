@@ -46,6 +46,9 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'dist/音频同步-v1.0.1.apk'
 
 把文件大小与 SHA256 记入 `CHANGELOG.md`。
 
+备注：release 构建已启用 R8 代码裁剪与资源收缩（
+`isMinifyEnabled = true`、`isShrinkResources = true`），并移除了未使用依赖。若后续引入反射或序列化框架，必须在 `app/proguard-rules.pro` 补充 keep 规则；每次发布前建议把 release 包安装到模拟器/真机做冒烟（冷启动、切换角色、接收端启停服务），确认压缩未破坏运行时。
+
 ## 5. 提交与打标签
 
 ```powershell

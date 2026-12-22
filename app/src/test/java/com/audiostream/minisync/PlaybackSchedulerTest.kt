@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 播放速率调度测试：漂移校正、欠载/积压双向偏置与限幅。 */
 class PlaybackSchedulerTest {
 
     private fun assertFloat(expected: Double, actual: Float, delta: Double, msg: String = "") {

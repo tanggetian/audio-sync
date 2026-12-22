@@ -5,15 +5,18 @@ import com.audiostream.minisync.core.SequenceGapDetector
 /**
  * 接收端统计（纯逻辑）：维护 1 秒窗口增量（用于上报 STATS）与累计值（用于 UI）。
  *
- * suggestedDelayMs = clamp(maxTransitMs + 90, 150, 500)
+ * suggestedDelayMs = clamp(maxTransitMs + 90, MIN_DELAY_MS, MAX_DELAY_MS)
  *   若窗口 lateFrames>0 或 underruns>0 → max(suggested, 当前D + 40)
  *   否则若窗口 lossFrames>0 → max(suggested, 当前D + 20)
- *   最终 clamp 到 150..500。
+ *   最终 clamp 到 150..3000（与 AdaptiveDelayController 的上下限保持一致）。
  */
 class ReceiverStats(
-    private val minDelayMs: Int = 150,
-    private val maxDelayMs: Int = 500,
+    /** 建议延迟下限（ms），默认与 AdaptiveDelayController.MIN_DELAY_MS 一致。 */
+    private val minDelayMs: Int = AdaptiveDelayController.MIN_DELAY_MS,
+    /** 建议延迟上限（ms），默认与 AdaptiveDelayController.MAX_DELAY_MS 一致（3000ms）。 */
+    private val maxDelayMs: Int = AdaptiveDelayController.MAX_DELAY_MS,
 ) {
+    /** 一个统计窗口（1 秒）的结算结果，用于构造 STATS 包与 UI 展示。 */
     data class Window(
         val maxTransitMs: Int,
         val jitterMs: Int,
@@ -24,12 +27,14 @@ class ReceiverStats(
         val suggestedDelayMs: Int,
     )
 
+    /** 会话累计计数（不随窗口结算清零，仅 reset 清零）。 */
     data class Cumulative(
         val lossFrames: Long,
         val lateFrames: Long,
         val underruns: Long,
     )
 
+    /** 按音频 seq 高水位估算丢包的检测器。 */
     private val gapDetector = SequenceGapDetector()
 
     private var winMaxTransitMs = 0
@@ -64,6 +69,7 @@ class ReceiverStats(
         if (t < winMinTransitMs) winMinTransitMs = t
     }
 
+    /** 记录迟到/播放溢出丢弃的帧数。 */
     @Synchronized
     fun onLateFrames(count: Int) {
         if (count <= 0) return
@@ -71,6 +77,7 @@ class ReceiverStats(
         cumLate = saturatingAdd(cumLate, count.toLong())
     }
 
+    /** 记录欠载次数。 */
     @Synchronized
     fun onUnderruns(count: Int = 1) {
         if (count <= 0) return
@@ -78,6 +85,7 @@ class ReceiverStats(
         cumUnderruns = saturatingAdd(cumUnderruns, count.toLong())
     }
 
+    /** 记录发送 STATS 时的缓冲帧数。 */
     @Synchronized
     fun setBufferedFrames(n: Int) {
         bufferedFrames = n.coerceAtLeast(0)
@@ -124,9 +132,11 @@ class ReceiverStats(
         winUnderruns = 0
     }
 
+    /** 读取会话累计计数。 */
     @Synchronized
     fun cumulative(): Cumulative = Cumulative(cumLoss, cumLate, cumUnderruns)
 
+    /** 重置全部窗口/累计状态与丢包检测器（新会话/重连时调用）。 */
     @Synchronized
     fun reset() {
         gapDetector.reset()

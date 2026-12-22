@@ -8,6 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 时钟同步测试：offset/RTT 公式、平滑收敛、跳变拒绝、RTT 放宽与 reset。 */
 class ClockSyncTest {
 
     private val base = 1_000_000_000L

@@ -15,6 +15,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** ADPCM 兜底编解码测试：帧尺寸、误差/相关性、自包含重同步与积压丢弃计数。 */
 class PcmCodecTest {
 
     private val format = AudioCodec.Format(

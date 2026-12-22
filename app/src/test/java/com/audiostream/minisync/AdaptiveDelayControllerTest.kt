@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 会话级自适应延迟决策测试：快升限速、慢降阈值与 9s 稳定期、3000ms 上限。 */
 class AdaptiveDelayControllerTest {
 
     private fun report(
@@ -25,7 +26,7 @@ class AdaptiveDelayControllerTest {
         assertEquals(160_000L, c.delayUs())
         // 初始值越界被钳位
         assertEquals(150, AdaptiveDelayController(initialDelayMs = 10).delayMs)
-        assertEquals(500, AdaptiveDelayController(initialDelayMs = 9999).delayMs)
+        assertEquals(3000, AdaptiveDelayController(initialDelayMs = 9999).delayMs)
     }
 
     @Test
@@ -68,15 +69,36 @@ class AdaptiveDelayControllerTest {
     }
 
     @Test
-    fun fastRise_cappedAt500() {
-        val c = AdaptiveDelayController(initialDelayMs = 480)
-        val d = c.update(1_000_000L, listOf(report(suggested = 600)))
+    fun fastRise_cappedAt3000() {
+        val c = AdaptiveDelayController(initialDelayMs = 2980)
+        val d = c.update(1_000_000L, listOf(report(suggested = 5000)))
         assertTrue(d.changed)
-        assertEquals(500, d.delayMs)
-        // 已在 500，不再变化
-        val d2 = c.update(2_000_000L, listOf(report(suggested = 600)))
+        assertEquals(3000, d.delayMs)
+        // 已在 3000，不再变化
+        val d2 = c.update(2_000_000L, listOf(report(suggested = 5000)))
         assertFalse(d2.changed)
-        assertEquals(500, c.delayMs)
+        assertEquals(3000, c.delayMs)
+    }
+
+    @Test
+    fun fastRise_canReach3000msThroughRepeatedSteps() {
+        val c = AdaptiveDelayController()
+        var t = 1_000_000L
+        val r = listOf(report(suggested = 3000))
+        var last = c.delayMs
+        var steps = 0
+        while (c.delayMs < 3000 && steps < 100) {
+            val d = c.update(t, r)
+            assertTrue(d.changed)
+            assertTrue("每次最多抬升 40ms", d.delayMs - last <= 40)
+            last = d.delayMs
+            t += 1_000_000L
+            steps++
+        }
+        assertEquals(3000, c.delayMs)
+        // 从 160 起每步 +40：160,200,...,3000 共 71 步
+        assertEquals(71, steps)
+        assertFalse(c.update(t, r).changed)
     }
 
     @Test

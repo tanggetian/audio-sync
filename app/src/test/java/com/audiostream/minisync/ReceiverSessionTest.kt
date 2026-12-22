@@ -6,12 +6,14 @@ import com.audiostream.minisync.core.PacketType
 import com.audiostream.minisync.core.Protocol
 import com.audiostream.minisync.core.PongPayload
 import com.audiostream.minisync.core.ReceiverSession
+import com.audiostream.minisync.core.SetDelayPayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
 
+/** 接收端会话测试：握手、时钟超时重连、3000ms 延迟钳位、播放计数与快速对齐。 */
 class ReceiverSessionTest {
 
     private class Rig {
@@ -59,6 +61,18 @@ class ReceiverSessionTest {
                 payload = PongPayload.encode(PongPayload(t1, t2, t3, 160, 1L)),
             ).encode()
             session.onPacket(pong, pong.size, sourceAddr())
+        }
+
+        fun sendSetDelay(delayMs: Int, epoch: Long, dstId: Int = 1) {
+            val pkt = Packet(
+                type = PacketType.SET_DELAY,
+                sessionId = 42L,
+                peerId = Protocol.SOURCE_PEER_ID,
+                dstId = dstId,
+                timestampUs = now,
+                payload = SetDelayPayload.encode(SetDelayPayload(delayMs, epoch)),
+            ).encode()
+            session.onPacket(pkt, pkt.size, sourceAddr())
         }
 
         fun sendAudio(seq: Long, captureTsUs: Long) {
@@ -115,6 +129,21 @@ class ReceiverSessionTest {
         val snap = rig.session.snapshot()
         assertEquals(3L, snap.lateFrames)
         assertEquals(0L, snap.lossFrames)
+    }
+
+    @Test
+    fun setDelay_acceptsUpTo3000msAndClampsBeyond() {
+        val rig = Rig()
+        rig.connect()
+        rig.sendSetDelay(3000, 2L)
+        assertEquals(3000, rig.session.snapshot().delayMs)
+        assertEquals(3_000_000L, rig.session.delayUs())
+        // 超过 3000ms 的协议值被钳位到 3000；旧 epoch 被忽略
+        rig.sendSetDelay(5000, 3L)
+        assertEquals(3000, rig.session.snapshot().delayMs)
+        assertEquals(3L, rig.session.snapshot().delayEpoch)
+        rig.sendSetDelay(200, 2L)
+        assertEquals(3000, rig.session.snapshot().delayMs)
     }
 
     @Test

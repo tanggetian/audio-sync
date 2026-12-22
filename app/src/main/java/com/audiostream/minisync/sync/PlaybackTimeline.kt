@@ -1,3 +1,6 @@
+/**
+ * 播放时间轴：采集时间到本机理想播放/解码时刻的纯函数计算与迟到判定。
+ */
 package com.audiostream.minisync.sync
 
 /**
@@ -14,6 +17,7 @@ object PlaybackTimeline {
     /** 迟到容差：超过理想播放时刻 80ms 的帧直接丢弃，不补播。 */
     const val MAX_LATE_US = 80_000L
 
+    /** 计算帧在本机时钟轴上的理想播放时刻（us）：映射采集时刻并叠加目标延迟、扣除本机输出延迟。 */
     fun idealPlayUs(
         captureTsUs: Long,
         offsetUs: Long,
@@ -21,11 +25,13 @@ object PlaybackTimeline {
         sinkOutputLatencyUs: Long = 0L,
     ): Long = captureTsUs - offsetUs + delayUs - sinkOutputLatencyUs
 
+    /** 计算提前解码触发时刻（理想播放时刻减去提前量）。 */
     fun decodeTriggerUs(
         idealPlayUs: Long,
         decodeLeadUs: Long = DECODE_LEAD_US,
     ): Long = idealPlayUs - decodeLeadUs
 
+    /** 判断当前时刻是否已超过理想播放时刻加迟到容差（超时帧应丢弃不补播）。 */
     fun isLate(
         nowUs: Long,
         idealPlayUs: Long,

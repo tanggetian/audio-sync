@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Random
 
+/** 协议包编解码测试：包头/各负载往返、边界与非法包校验。 */
 class ProtocolTest {
 
     @Test

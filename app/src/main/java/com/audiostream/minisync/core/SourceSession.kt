@@ -7,9 +7,10 @@ import java.security.SecureRandom
 /**
  * 源端会话状态机（纯逻辑，无 Android 依赖）。
  *
- * - 维护 1..MAX_RECEIVERS 个接收端槽位（按 deviceId 复用，peerId 递增分配，3.5s 超时）；
+ * - 动态维护活跃接收端槽位，不设固定数量上限（按 deviceId 复用，peerId 在协议空间 1..65534 内分配，
+ *   3.5s 超时移除）；实际可连接数量由 Wi-Fi 空口/AP 转发与源端性能决定，连接较多时可能卡顿；
  * - 校验 HELLO/PING/STATS，回复 HELLO_ACK/PONG，生成 AUDIO 包头；
- * - 每秒依据新鲜 STATS 报告做会话级自适应延迟决策（快升慢降），变化时向所有活跃接收端广播 SET_DELAY。
+ * - 每秒依据新鲜 STATS 报告做会话级自适应延迟决策（快升慢降），变化时向所有活跃接收端逐个单播 SET_DELAY。
  */
 class SourceSession(
     val sessionId: Long,
@@ -17,23 +18,37 @@ class SourceSession(
     private val clock: () -> Long = { MonotonicClock.nowUs() },
     private val send: (ByteArray, InetSocketAddress) -> Unit,
 ) {
+    /** 单个活跃接收端的信息快照。 */
     data class PeerInfo(
+        /** 源端分配的 peerId（1..65534）。 */
         val peerId: Int,
+        /** 接收端 deviceId 的十六进制字符串（用于跨重连识别同一设备）。 */
         val deviceIdHex: String,
+        /** 接收端当前通信地址（IP + 音频端口）。 */
         val address: InetSocketAddress,
+        /** 最近一次收到该接收端合法包的时间（源端单调时钟，us）。 */
         val lastSeenUs: Long,
+        /** 接收端在 HELLO 中声明的偏好延迟（仅展示/诊断用）。 */
         val preferredDelayMs: Int,
     )
 
+    /** 源端会话状态快照，供 UI 与状态发布读取。 */
     data class Snapshot(
+        /** 当前活跃接收端数量。 */
         val receiverCount: Int,
+        /** 当前会话级延迟 D（ms）。 */
         val delayMs: Int,
+        /** 延迟版本号，每次 D 变更严格递增。 */
         val epoch: Long,
+        /** 活跃接收端列表（按 peerId 升序）。 */
         val peers: List<PeerInfo>,
+        /** 因格式/会话/地址校验失败被丢弃的包计数。 */
         val rejectedPackets: Long,
+        /** 因超时被移除的接收端累计数。 */
         val expiredPeers: Long,
     )
 
+    /** 内部槽位：保存一个接收端的身份、地址与最近一次 STATS 报告。 */
     private class Slot(
         val peerId: Int,
         val deviceIdHex: String,
@@ -43,22 +58,33 @@ class SourceSession(
         var report: Report? = null,
     )
 
+    /** 带接收时间的自适应延迟报告。 */
     private class Report(
         val receivedAtUs: Long,
         val adaptive: AdaptiveDelayController.ReceiverReport,
     )
 
+    /** 会话级自适应延迟控制器（源端统一决策）。 */
     private val controller = AdaptiveDelayController(
         initialDelayMs = AdaptiveDelayController.INITIAL_DELAY_MS,
         initialEpoch = 1L,
     )
-    private val slots = ArrayList<Slot>(MAX_RECEIVERS)
+
+    /** 活跃接收端槽位表：不设固定上限，数量受协议 peerId 空间（1..65534）与实际网络/设备性能约束。 */
+    private val slots = ArrayList<Slot>()
+
+    /** 下一个待分配的 peerId；到上限后回绕并跳过已占用值。 */
     private var nextPeerId = 1
+
+    /** 上次评估自适应延迟的时间（每 EVAL_INTERVAL_US 评估一次）。 */
     private var lastEvalUs = Long.MIN_VALUE / 2
+
+    /** 上次延迟 D 变更并逐个单播 SET_DELAY 的时间（变更后需等待新报告再评估）。 */
     private var lastDelayChangeUs = Long.MIN_VALUE / 2
     private var rejectedPackets = 0L
     private var expiredPeers = 0L
 
+    /** 入口：解码并分发 HELLO / PING / STATS，其他类型或非法包直接计数丢弃。 */
     @Synchronized
     fun onPacket(data: ByteArray, length: Int, from: InetSocketAddress) {
         val pkt = Packet.decode(data, 0, length)
@@ -75,6 +101,11 @@ class SourceSession(
         }
     }
 
+    /**
+     * 处理 HELLO：按 deviceId 复用槽位，新设备动态分配 peerId 并回复 HELLO_ACK。
+     * 不限制接收端数量；只有在协议 peerId 空间（1..65534）耗尽时才会拒绝新设备。
+     * 活跃槽位拒绝来自其他 IP 的同 deviceId HELLO（防伪造/串台）。
+     */
     private fun handleHello(pkt: Packet, from: InetSocketAddress, now: Long) {
         if (pkt.sessionId != 0L ||
             pkt.peerId != Protocol.INVALID_PEER_ID ||
@@ -105,10 +136,6 @@ class SourceSession(
             slot.lastSeenUs = now
             slot.preferredDelayMs = hello.preferredDelayMs
         } else {
-            if (slots.size >= MAX_RECEIVERS) {
-                rejectedPackets++
-                return
-            }
             val peerId = allocatePeerId() ?: run {
                 rejectedPackets++
                 return
@@ -139,6 +166,7 @@ class SourceSession(
         send(resp, slot.address)
     }
 
+    /** 处理 PING：校验会话与槽位地址后回显 PONG，并携带当前 D/epoch 与时间戳。 */
     private fun handlePing(pkt: Packet, from: InetSocketAddress, now: Long) {
         if (pkt.sessionId != sessionId || pkt.dstId != Protocol.SOURCE_PEER_ID) {
             rejectedPackets++
@@ -171,6 +199,7 @@ class SourceSession(
         send(resp, slot.address)
     }
 
+    /** 处理 STATS：校验后记录该接收端的自适应报告，供 onTick 聚合决策。 */
     private fun handleStats(pkt: Packet, from: InetSocketAddress, now: Long) {
         if (pkt.sessionId != sessionId || pkt.dstId != Protocol.SOURCE_PEER_ID) {
             rejectedPackets++
@@ -198,9 +227,13 @@ class SourceSession(
         )
     }
 
+    /**
+     * 周期任务：移除超时接收端，并按活跃接收端的新鲜报告做会话级延迟决策；
+     * D 变化时向所有活跃接收端单播 SET_DELAY 并清空旧报告。
+     */
     @Synchronized
     fun onTick(nowUs: Long) {
-        // 移除超时槽位
+        // 移除超时槽位（超过 PEER_TIMEOUT_US 未收到 PING/STATS）
         val it = slots.iterator()
         while (it.hasNext()) {
             val s = it.next()
@@ -251,12 +284,14 @@ class SourceSession(
         }
     }
 
+    /** 返回当前活跃接收端地址列表，供源端 UDP 扇出逐个单播。 */
     @Synchronized
     fun activeTargets(): List<InetSocketAddress> {
         val now = clock()
         return slots.filter { now - it.lastSeenUs <= PEER_TIMEOUT_US }.map { it.address }
     }
 
+    /** 构造音频包（dstId 为广播标记，由 UdpPort 按 activeTargets 逐目标单播扇出）。 */
     fun buildAudioPacket(seq: Long, captureTsUs: Long, flags: Int, payload: ByteArray): ByteArray =
         Packet(
             type = PacketType.AUDIO,
@@ -269,15 +304,19 @@ class SourceSession(
             payload = payload,
         ).encode()
 
+    /** 当前会话级延迟 D（ms）。 */
     @Synchronized
     fun currentDelayMs(): Int = controller.delayMs
 
+    /** 当前会话级延迟 D（us），供本机接管播放调度使用。 */
     @Synchronized
     fun currentDelayUs(): Long = controller.delayMs * 1000L
 
+    /** 当前延迟版本号 epoch。 */
     @Synchronized
     fun currentEpoch(): Long = controller.epoch
 
+    /** 生成当前状态快照（只包含未超时的活跃接收端）。 */
     @Synchronized
     fun snapshot(): Snapshot {
         val now = clock()
@@ -294,12 +333,14 @@ class SourceSession(
         )
     }
 
+    /** 仅比较 IP 地址（忽略端口），兼容中继/多网卡场景。 */
     private fun sameAddress(slotAddr: InetSocketAddress, from: InetSocketAddress): Boolean {
         val a = slotAddr.address ?: return false
         val b = from.address ?: return false
         return a.address.contentEquals(b.address)
     }
 
+    /** 在 1..65534 协议空间内分配空闲 peerId；全部占用时返回 null（新 HELLO 被拒）。 */
     private fun allocatePeerId(): Int? {
         var tries = 0
         while (tries < Protocol.MAX_PEER_ID) {
@@ -312,11 +353,14 @@ class SourceSession(
     }
 
     companion object {
+        /** 超过该时间未收到 PING/STATS 即判定接收端离线并移除。 */
         const val PEER_TIMEOUT_US = 3_500_000L
+
+        /** 自适应延迟评估周期。 */
         const val EVAL_INTERVAL_US = 1_000_000L
-        const val MAX_RECEIVERS = 16
         private val rng = SecureRandom()
 
+        /** 生成非 0 的随机会话 ID。 */
         fun newSessionId(): Long {
             while (true) {
                 val v = rng.nextLong()

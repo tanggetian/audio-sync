@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 流式重采样器测试：输出连续性、相位与边界处理。 */
 class ResamplerTest {
 
     private fun pcm(constantLeft: Int, constantRight: Int, frames: Int): ByteArray {

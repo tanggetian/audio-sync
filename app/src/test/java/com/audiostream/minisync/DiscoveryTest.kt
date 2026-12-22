@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 自动发现纯逻辑测试：发现列表更新/过期/排序与响应包编解码。 */
 class DiscoveryTest {
 
     @Test

@@ -3,8 +3,8 @@ package com.audiostream.minisync.sync
 /**
  * 会话级自适应延迟控制器（源端决策，纯逻辑）。
  *
- * - 初值 160ms，范围 150..500ms；
- * - 快升：needed > D 且距上次抬升 ≥1s → newD = min(500, min(needed, D+40))，epoch+1；
+ * - 初值 160ms，范围 150..3000ms（MAX_DELAY_MS 可覆盖抖动/拥塞较大的弱网场景）；
+ * - 快升：needed > D 且距上次抬升 ≥1s → newD = min(MAX_DELAY_MS, min(needed, D+40))，epoch+1；
  * - 慢降：所有接收端 suggested ≤ D-60 且无迟到/欠载/丢包连续 9s → max(150, D-20)，epoch+1；
  * - 每次变化 epoch 严格递增，接收端忽略更小 epoch。
  */
@@ -12,30 +12,49 @@ class AdaptiveDelayController(
     initialDelayMs: Int = INITIAL_DELAY_MS,
     initialEpoch: Long = 1L,
 ) {
+    /** 单个接收端上报的自适应延迟报告（来自 STATS）。 */
     data class ReceiverReport(
+        /** 接收端建议的延迟（ms），通常由 maxTransit + 90 与事件抬升算出。 */
         val suggestedDelayMs: Int,
+        /** 本窗口迟到帧数。 */
         val lateFrames: Int,
+        /** 本窗口欠载次数。 */
         val underruns: Int,
+        /** 本窗口丢包帧数。 */
         val lossFrames: Int,
     )
 
+    /** 一次 update 的决策结果。 */
     data class Decision(
+        /** 本次调用是否真正改变了延迟 D（需要向各接收端发送 SET_DELAY）。 */
         val changed: Boolean,
+        /** 决策后的延迟 D（ms）。 */
         val delayMs: Int,
+        /** 决策后的延迟版本号。 */
         val epoch: Long,
     )
 
+    /** 当前会话级延迟 D（ms），取值范围 MIN_DELAY_MS..MAX_DELAY_MS。 */
     var delayMs: Int = initialDelayMs.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
         private set
 
+    /** 延迟版本号，每次 D 变更严格递增。 */
     var epoch: Long = initialEpoch
         private set
 
+    /** 上次抬升时间（用于限制每秒最多抬升一次）。 */
     private var lastRiseUs: Long = Long.MIN_VALUE / 2
+
+    /** 本次“稳定且低报告”连续计时的起点；-1 表示未计时。 */
     private var stableSinceUs: Long = -1L
 
+    /** 当前延迟换算为微秒（供播放时间轴使用）。 */
     fun delayUs(): Long = delayMs * 1000L
 
+    /**
+     * 聚合所有活跃接收端报告并更新 D。
+     * 新报告为空、有新报告缺失或有接收端拥挤/异常时都会重置慢降稳定计时。
+     */
     @Synchronized
     fun update(nowUs: Long, reports: List<ReceiverReport>): Decision {
         if (reports.isEmpty()) {
@@ -98,6 +117,7 @@ class AdaptiveDelayController(
         return Decision(false, delayMs, epoch)
     }
 
+    /** 重置到初始延迟与版本号（新会话/源端重启时调用）。 */
     @Synchronized
     fun reset(initialDelayMs: Int = INITIAL_DELAY_MS, initialEpoch: Long = 1L) {
         delayMs = initialDelayMs.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS)
@@ -107,14 +127,31 @@ class AdaptiveDelayController(
     }
 
     companion object {
+        /** 延迟下限（ms）。 */
         const val MIN_DELAY_MS = 150
+
+        /** 初始延迟（ms）。 */
         const val INITIAL_DELAY_MS = 160
-        const val MAX_DELAY_MS = 500
+
+        /** 延迟上限（ms）：3000ms，允许高抖动/多接收端/弱网场景主动拉高延迟换取连续性。 */
+        const val MAX_DELAY_MS = 3000
+
+        /** 快升步进（ms/次，每秒最多一次）。 */
         const val RISE_STEP_MS = 40
+
+        /** 慢降步进（ms/次，每 9s 稳定期最多一次）。 */
         const val FALL_STEP_MS = 20
+
+        /** 仅丢包（无迟到/欠载）时的抬升步进（ms）。 */
         const val LOSS_TRIGGER_MS = 20
+
+        /** 慢降前要求的连续稳定时长（us）。 */
         const val SLOW_HOLD_US = 9_000_000L
+
+        /** 两次快升之间的最小间隔（us）。 */
         const val RISE_INTERVAL_US = 1_000_000L
+
+        /** 慢降判定余量：suggested 需不超过 max(下限, D - 该值)。 */
         const val SLOW_MARGIN_MS = 60
     }
 }

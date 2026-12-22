@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 编码泵测试：输出排空与输入重试顺序。 */
 class EncoderPumpTest {
 
     @Test

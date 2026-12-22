@@ -4,6 +4,7 @@ import com.audiostream.minisync.sync.ReceiverStats
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** 接收端统计测试：窗口/累计计数、丢包缺口封顶与建议延迟计算。 */
 class ReceiverStatsTest {
 
     @Test
@@ -19,7 +20,11 @@ class ReceiverStatsTest {
         assertEquals(150, s.endWindow(160).suggestedDelayMs)
 
         s.onAudioArrived(500)
-        assertEquals(500, s.endWindow(160).suggestedDelayMs)
+        assertEquals(590, s.endWindow(160).suggestedDelayMs)
+
+        // maxTransit 很大时建议延迟封顶 3000ms
+        s.onAudioArrived(5000)
+        assertEquals(3000, s.endWindow(160).suggestedDelayMs)
 
         // 无到达样本
         val none = s.endWindow(160)
@@ -58,11 +63,15 @@ class ReceiverStatsTest {
         assertEquals(2, w2.underruns)
         assertEquals(340, w2.suggestedDelayMs)
 
-        // 最终 clamp 500
+        // 抬升后仍不超过上限 3000ms
         val s3 = ReceiverStats()
         s3.onAudioArrived(80)
         s3.onLateFrames(1)
-        assertEquals(500, s3.endWindow(currentDelayMs = 480).suggestedDelayMs)
+        assertEquals(520, s3.endWindow(currentDelayMs = 480).suggestedDelayMs)
+        val s4 = ReceiverStats()
+        s4.onAudioArrived(80)
+        s4.onLateFrames(1)
+        assertEquals(3000, s4.endWindow(currentDelayMs = 2980).suggestedDelayMs)
     }
 
     @Test
