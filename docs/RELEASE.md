@@ -76,7 +76,7 @@ gh release create v1.0.1 "dist/音频同步-v1.0.1.apk#音频同步-v1.0.1.apk" 
 - Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）；内部详细记录留在 `docs/INTERNAL_CHANGELOG.md`，不作为 Release 说明。
 - 同步更新 README 顶部版本徽章与下载说明；界面有变化时用真机或模拟器重新截取 `docs/images/source.png`、`docs/images/receiver.png`。
 - 仓库 About 建议：描述「局域网 Wi‑Fi 音频同步 Android App（1 发送端 + 多接收端，Opus/ADPCM）」；Topics 可填 `android`、`kotlin`、`jetpack-compose`、`audio-sync`、`wifi`、`opus`、`udp`。
-- 公开仓库前请确认是否需要添加 `LICENSE`（如 MIT / Apache-2.0），以及是否将 `docs/INTERNAL_CHANGELOG.md` 保留在公开仓库中。
+- 仓库已附带 GPL-3.0 `LICENSE`；如调整许可证需同步更新 `README.md` 中的许可说明，并确认是否将 `docs/INTERNAL_CHANGELOG.md` 保留在公开仓库中。
 
 ## 7. 真机验收（发布前必做）
 

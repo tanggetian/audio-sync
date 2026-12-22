@@ -42,7 +42,7 @@
 
 - README 改为 GitHub 风格：版本/平台/体积/技术栈徽章、目录、真实界面截图（`docs/images/source.png`、`docs/images/receiver.png`，模拟器 API 30 实拍）、Releases 下载入口、文档导航、Issues 反馈说明。
 - `CHANGELOG.md` 顶部加入 Releases 入口；`docs/RELEASE.md` 新增「6. GitHub 发布」（推送、`gh release create` 上传 APK、About/Topics 建议、公开前检查 LICENSE 与内部文档）；`docs/DEVELOPMENT.md` 补充文档与 GitHub 说明。
-- 未添加 `LICENSE`（待决定开源许可证后补充）。
+- 按用户要求采用 GPLv3：新增根目录 `LICENSE`（GNU GPL v3.0 官方原文，35,149 字节 / 675 行）；README 增加 GPLv3 徽章与许可证说明，`docs/DEVELOPMENT.md`、`docs/RELEASE.md` 同步更新。
 - 对应提交为 docs-only 提交，标签 `v1.0.0` 同步移动；APK 未变化（1,731,221 bytes，SHA256 `B561061B052B9131FBBAAF27249C66187ACE26021BB4EB80DED77E453CA03770`）。
 
 ## [Mini 1.0.2] 2026-12-21 · 内部迭代（全量缺陷修复，正式版前身）

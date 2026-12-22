@@ -91,4 +91,4 @@ git log --oneline --decorate -5
 - `docs/RELEASE.md`：发布步骤与检查项。
 - `docs/INTERNAL_CHANGELOG.md`：内部详细升级/复核/验证记录，自行审阅与追溯用。
 - README 截图位于 `docs/images/`，界面改动后需重新截取替换；GitHub 推送、Release 附件上传与仓库信息设置见 `docs/RELEASE.md`。
-- 公开仓库前确认是否需要添加 `LICENSE`，以及是否保留内部文档 `docs/INTERNAL_CHANGELOG.md`。
+- 本项目采用 GPL-3.0 许可证（见根目录 `LICENSE`），分发与修改需遵守 GPLv3 条款；公开仓库前确认是否保留内部文档 `docs/INTERNAL_CHANGELOG.md`。

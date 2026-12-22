@@ -5,6 +5,7 @@
 ![APK](https://img.shields.io/badge/APK-1.73%20MB-brightgreen)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
 
@@ -161,4 +162,4 @@ adb install -r 音频同步-v1.0.0.apk
 
 - 使用 AndroidX / Jetpack Compose（Apache-2.0）与 Android 平台能力（MediaCodec、AudioTrack、AudioPlaybackCapture）。
 - 设计思路参考 Snapcast（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
-- 本仓库暂未附带 LICENSE 文件；如需以开源许可证分发或允许他人复用，请先补充相应许可证（如 MIT / Apache-2.0）。
+- **许可证**：本项目以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）发布，完整条款见根目录 [LICENSE](LICENSE)。你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。
