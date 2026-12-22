@@ -25,6 +25,10 @@ class ReceiverStats(
         val underruns: Int,
         val bufferedFrames: Int,
         val suggestedDelayMs: Int,
+        /** 最近一次上报的 RTT（ms），窗口间保持（无新上报沿用旧值）。STATS v2 字段。 */
+        val rttMs: Int = 0,
+        /** 本窗口内收到的组播数据帧数。STATS v2 字段。 */
+        val multicastRxFrames: Int = 0,
     )
 
     /** 会话累计计数（不随窗口结算清零，仅 reset 清零）。 */
@@ -43,7 +47,10 @@ class ReceiverStats(
     private var winLate = 0
     private var winLoss = 0
     private var winUnderruns = 0
+    private var winMulticastFrames = 0
     private var bufferedFrames = 0
+    /** 最近一次上报的 RTT（ms）；窗口结算不清零，仅 reset 清零。 */
+    private var lastRttMs = 0
 
     private var cumLoss = 0L
     private var cumLate = 0L
@@ -91,6 +98,19 @@ class ReceiverStats(
         bufferedFrames = n.coerceAtLeast(0)
     }
 
+    /** 记录最近一次 RTT（ms），按 u16 范围 0..0xFFFF 裁剪；窗口结算时携带该值上报。 */
+    @Synchronized
+    fun setRttMs(ms: Int) {
+        lastRttMs = ms.coerceIn(0, 0xFFFF)
+    }
+
+    /** 记录当前窗口收到的组播数据帧数（非正数忽略，累加饱和到 Int.MAX_VALUE；编码 STATS 时再按 u16 裁剪）。 */
+    @Synchronized
+    fun onMulticastFrames(count: Int = 1) {
+        if (count <= 0) return
+        winMulticastFrames = saturatingAdd(winMulticastFrames, count)
+    }
+
     /** 结算当前 1 秒窗口并重置窗口增量（累计值保留）。 */
     @Synchronized
     fun endWindow(currentDelayMs: Int): Window {
@@ -111,6 +131,8 @@ class ReceiverStats(
             underruns = winUnderruns,
             bufferedFrames = bufferedFrames,
             suggestedDelayMs = suggested,
+            rttMs = lastRttMs,
+            multicastRxFrames = winMulticastFrames,
         )
         winMaxTransitMs = 0
         winMinTransitMs = Int.MAX_VALUE
@@ -118,12 +140,15 @@ class ReceiverStats(
         winLate = 0
         winLoss = 0
         winUnderruns = 0
+        // 组播接收帧数为窗口增量，结算后清零；RTT 为最近上报值，跨窗口保持
+        winMulticastFrames = 0
         return window
     }
 
     /**
      * 延迟 D 变更后开启新的评估窗口：清空本窗口迟到/丢帧/欠载计数，避免旧 D 下的窗口事件
      * 导致下一次 STATS 在新 D 上再次抬升。累计值与传输时延保留，持续丢包会在后续窗口重新计入。
+     * 注意：不清组播窗口计数（延迟 D 变更不影响组播健康判断，避免误报组播失败）。
      */
     @Synchronized
     fun resetWindowCounters() {
@@ -146,7 +171,9 @@ class ReceiverStats(
         winLate = 0
         winLoss = 0
         winUnderruns = 0
+        winMulticastFrames = 0
         bufferedFrames = 0
+        lastRttMs = 0
         cumLoss = 0
         cumLate = 0
         cumUnderruns = 0

@@ -208,4 +208,34 @@ class ReceiverStatsTest {
         assertEquals(1L, cum.underruns)
         assertEquals(4L, cum.lossFrames)
     }
+
+    @Test
+    fun v2Fields_rttAndMulticastFrames_areReportedAndWindowReset() {
+        val s = ReceiverStats()
+        s.setRttMs(42)
+        s.onMulticastFrames(3)
+        s.onMulticastFrames(2)
+        val w1 = s.endWindow(160)
+        assertEquals(42, w1.rttMs)
+        assertEquals(5, w1.multicastRxFrames)
+
+        // 下一窗口无组播帧，rtt 保持最近一次上报值
+        val w2 = s.endWindow(160)
+        assertEquals(42, w2.rttMs)
+        assertEquals(0, w2.multicastRxFrames)
+
+        // resetWindowCounters 不清组播计数（D 变更不误判组播失败）
+        s.onMulticastFrames(4)
+        s.resetWindowCounters()
+        assertEquals(4, s.endWindow(160).multicastRxFrames)
+
+        // 饱和与 reset
+        s.onMulticastFrames(Int.MAX_VALUE)
+        s.onMulticastFrames(10)
+        assertEquals(Int.MAX_VALUE, s.endWindow(160).multicastRxFrames)
+        s.reset()
+        val w3 = s.endWindow(160)
+        assertEquals(0, w3.rttMs)
+        assertEquals(0, w3.multicastRxFrames)
+    }
 }
