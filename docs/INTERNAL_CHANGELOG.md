@@ -38,6 +38,13 @@
 - Git：本地仓库 `main` 分支；初始提交 `b880d48`；标签 `v1.0.0`。
 - 文档体系：`README.md`（用户使用说明）、`CHANGELOG.md`（用户更新日志）、`docs/ARCHITECTURE.md`（协议/算法/验收）、`docs/DEVELOPMENT.md`（开发构建）、`docs/RELEASE.md`（发布流程）、本文件（内部历史）。
 
+### GitHub 发布文档优化（2026-12-22，docs-only）
+
+- README 改为 GitHub 风格：版本/平台/体积/技术栈徽章、目录、真实界面截图（`docs/images/source.png`、`docs/images/receiver.png`，模拟器 API 30 实拍）、Releases 下载入口、文档导航、Issues 反馈说明。
+- `CHANGELOG.md` 顶部加入 Releases 入口；`docs/RELEASE.md` 新增「6. GitHub 发布」（推送、`gh release create` 上传 APK、About/Topics 建议、公开前检查 LICENSE 与内部文档）；`docs/DEVELOPMENT.md` 补充文档与 GitHub 说明。
+- 未添加 `LICENSE`（待决定开源许可证后补充）。
+- 对应提交为 docs-only 提交，标签 `v1.0.0` 同步移动；APK 未变化（1,731,221 bytes，SHA256 `B561061B052B9131FBBAAF27249C66187ACE26021BB4EB80DED77E453CA03770`）。
+
 ## [Mini 1.0.2] 2026-12-21 · 内部迭代（全量缺陷修复，正式版前身）
 
 - 修复 3 项 High：自适应延迟慢降阈值不可达；快速对齐过期丢弃污染迟到统计导致 D 被抬高；ADPCM 帧无状态头丢帧后永久失真（改为每帧 3 字节状态头 + 960 字节 nibble = 963B）。

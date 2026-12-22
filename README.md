@@ -1,29 +1,60 @@
-# 音频同步
+# 音频同步（Audio Sync）
 
-局域网 Wi-Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
+[![Version](https://img.shields.io/badge/version-1.0.0-blue)](../../releases/latest)
+![Platform](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
+![APK](https://img.shields.io/badge/APK-1.73%20MB-brightgreen)
+![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 
-- 应用名：音频同步
-- 版本：1.0.0
-- 系统要求：Android 10 及以上（API 29+；Android 5.1 等旧系统不支持）
-- 安装包：`dist/音频同步-v1.0.0.apk`（正式签名）
+局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
 
-## 功能简介
+> LAN Wi‑Fi audio sync for Android — one source phone and multiple receivers play in sync with low latency.
 
-- 1 个发送端 + 多个接收端，接收端数量不设上限（实际受 Wi-Fi 与设备性能影响）
-- 发送端采集本机播放的声音，并接管本机发声与音量，让发送端与接收端同步出声
-- 接收端自动发现发送端或手动输入 IP 连接，自动校时、缓冲播放
-- 延迟自动调节：默认 160ms，范围 150–3000ms，弱网/多设备时自动抬高
-- 主编码 Opus 256kbps，设备不支持时自动回退 ADPCM 384kbps
-- 无需 root、无需账号，数据仅在局域网内传输
-- 同一台手机只能选一个角色（发送端或接收端）
+<p align="center">
+  <img src="docs/images/source.png" width="320" alt="发送端界面" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/images/receiver.png" width="320" alt="接收端界面" />
+</p>
+<p align="center"><sub>发送端（左）与接收端（右）界面</sub></p>
 
-## 安装
+## 目录
 
-1. 把 `音频同步-v1.0.0.apk` 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行 `adb install -r 音频同步-v1.0.0.apk`。
-2. 需要 Android 10 及以上系统。
-3. 如果手机之前装过开发测试版（如「音频同步 Mini」debug 包），因签名不同不能直接覆盖安装，请先卸载旧版再装。
+- [功能特性](#功能特性)
+- [下载与安装](#下载与安装)
+- [使用说明](#使用说明)
+- [网络要求与建议](#网络要求与建议)
+- [权限说明](#权限说明)
+- [界面指标说明](#界面指标说明)
+- [常见问题](#常见问题)
+- [已知限制](#已知限制)
+- [工作原理](#工作原理)
+- [文档与更新日志](#文档与更新日志)
+- [参与与反馈](#参与与反馈)
+- [致谢与许可](#致谢与许可)
 
-## 使用步骤
+## 功能特性
+
+- **1 个发送端 + 多个接收端**：接收端数量不设上限，由用户按网络与设备性能决定（连接设备较多时可能卡顿）。
+- **本机发声接管**：发送端采集本机正在播放的声音，并静音本机媒体流、改用闹钟通道延迟播放，让发送端与所有接收端同步出声；调节音量不会退出接管。
+- **自动发现与手动连接**：接收端支持 UDP 广播自动发现发送端，也可手动输入 `IP` 或 `IP:端口`（默认 57421）。
+- **自适应延迟**：默认 160ms，范围 150–3000ms；弱网或多设备时自动抬高，网络恢复后缓慢回落。
+- **双编码兜底**：Opus 256kbps 为主，设备不支持时自动回退 ADPCM 384kbps。
+- **纯局域网、无账号**：不需要 root，不申请定位/蓝牙/存储权限，无云端上传。
+
+## 下载与安装
+
+- **下载**：前往 [Releases](../../releases/latest) 下载最新 APK（当前版本 v1.0.0，`音频同步-v1.0.0.apk`，约 1.73 MB，release 签名）。
+- **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
+
+```bash
+adb install -r 音频同步-v1.0.0.apk
+```
+
+- **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力）。
+- **覆盖安装说明**：从 release 版本升级可直接覆盖安装；如果手机曾安装早期的 debug 测试包（如「音频同步 Mini」），因签名不同无法覆盖，请先卸载旧版再安装。
+- 从源码构建见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
+## 使用说明
 
 ### 发送端
 
@@ -31,7 +62,7 @@
 2. 点「开始会话」，按提示允许录音权限（Android 13+ 还会申请通知权限），并在系统「开始录制或投射」弹窗中确认（Android 14 每次会话都需要确认）。
 3. 启动成功后显示「已启动 · 接收端 N」「本机 IP」「当前延迟 D」「编码」等信息。
 4. 在发送端手机上播放音乐/视频。检测到声音后，本机接管状态会变为「正在接管」→「已接管」：媒体声音被静音，改由闹钟通道延迟播放，发送端和接收端同步出声；此时按音量键或在音乐 App 内调音量只改变音量，不会退出接管。
-5. 其他手机要连接时，把「本机 IP」告诉接收端，或让接收端自动发现。
+5. 其他手机要连接时，把界面上的「本机 IP」告诉接收端，或让接收端自动发现。
 
 ### 接收端
 
@@ -94,7 +125,7 @@
 - **没有声音**：检查接收端媒体音量、发送端是否正常播放可内录内容；Android 13+ 若拒绝通知权限不影响播放，但通知栏不显示通知。
 - **延迟越来越大**：弱网或多设备时 D 会自动抬高（最高 3000ms）以保证不断音，网络恢复后会缓慢回落（每 9 秒降 20ms，从 3000ms 降回约需 21 分钟）。
 - **连接多台设备卡顿**：先减少连接数量，或改用 5GHz/更靠近路由器；不同路由器和手机性能差异较大。
-- **旧手机能用吗**：需要 Android 10 及以上；Android 5.1 等旧系统不支持（缺少系统内录能力）。
+- **旧手机能用吗**：需要 Android 10 及以上；Android 5.1 等旧系统不支持。
 - **能否同时当发送端和接收端**：不能，同一台设备只能选一个角色。
 
 ## 已知限制
@@ -105,20 +136,29 @@
 - DRM 内容、禁止内录的 App 无法采集；部分 ROM 在静音媒体流后会切断内录，此时无法接管（会自动恢复媒体音量）。
 - 不支持蓝牙、多发送端、录音导出；无加密鉴权。
 
-## 工作原理（简述）
+## 工作原理
 
 - 发送端用系统「音频播放捕获」采集本机播放的声音，按 20ms 一帧编码为 Opus（不支持时回退 ADPCM），通过 UDP 逐个单播给各接收端；同时静音本机媒体流，改用闹钟通道按同一时间轴播放。
 - 接收端先与发送端做时钟同步，再把音频放入抖动缓冲，按「采集时间 + 统一延迟 D」用低延迟 AudioTrack 播放；偏差用重采样微调，无帧可播时补静音。
 - 延迟 D 由发送端根据各接收端上报的迟到/丢包/欠载情况统一调节，让所有设备保持同步。
 
-## 更新日志与文档
+详细协议、状态机与算法见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-- 更新日志：[CHANGELOG.md](CHANGELOG.md)
-- 开发与构建：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)、[docs/RELEASE.md](docs/RELEASE.md)
-- 协议与算法细节：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- 内部详细升级与复核记录：[docs/INTERNAL_CHANGELOG.md](docs/INTERNAL_CHANGELOG.md)
+## 文档与更新日志
 
-## 许可与致谢
+- [更新日志 CHANGELOG.md](CHANGELOG.md)
+- [协议与架构说明 docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [开发与构建指南 docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- [发布流程 docs/RELEASE.md](docs/RELEASE.md)
+- [内部升级与复核记录 docs/INTERNAL_CHANGELOG.md](docs/INTERNAL_CHANGELOG.md)
+
+## 参与与反馈
+
+- 遇到问题或有功能建议，欢迎在 [Issues](../../issues) 反馈；请附上手机型号、Android 版本、使用场景（发送端/接收端、连接设备数）以及复现步骤。
+- 提交代码前请阅读 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 与 [docs/RELEASE.md](docs/RELEASE.md)，并在本地跑通单元测试与 Lint。
+
+## 致谢与许可
 
 - 使用 AndroidX / Jetpack Compose（Apache-2.0）与 Android 平台能力（MediaCodec、AudioTrack、AudioPlaybackCapture）。
 - 设计思路参考 Snapcast（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
+- 本仓库暂未附带 LICENSE 文件；如需以开源许可证分发或允许他人复用，请先补充相应许可证（如 MIT / Apache-2.0）。

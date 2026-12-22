@@ -90,3 +90,5 @@ git log --oneline --decorate -5
 - `docs/ARCHITECTURE.md`：协议、算法、状态机、指标、验收清单等开发参考。
 - `docs/RELEASE.md`：发布步骤与检查项。
 - `docs/INTERNAL_CHANGELOG.md`：内部详细升级/复核/验证记录，自行审阅与追溯用。
+- README 截图位于 `docs/images/`，界面改动后需重新截取替换；GitHub 推送、Release 附件上传与仓库信息设置见 `docs/RELEASE.md`。
+- 公开仓库前确认是否需要添加 `LICENSE`，以及是否保留内部文档 `docs/INTERNAL_CHANGELOG.md`。
