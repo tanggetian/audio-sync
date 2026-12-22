@@ -151,7 +151,6 @@ adb install -r audio-sync-v1.0.0.apk
 - [协议与架构说明 docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [开发与构建指南 docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [发布流程 docs/RELEASE.md](docs/RELEASE.md)
-- [内部升级与复核记录 docs/INTERNAL_CHANGELOG.md](docs/INTERNAL_CHANGELOG.md)
 
 ## 参与与反馈
 

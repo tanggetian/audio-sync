@@ -18,9 +18,10 @@ keystore/
 *.keystore
 release-signing.properties
 
-# 交付目录与归档
+# 交付目录与本地归档/内部文件
 dist/
 .archive/
+.internal/
 
 # IDE
 .idea/

@@ -1,6 +1,6 @@
-# 协议与架构说明（内部/开发参考）
+# 协议与架构说明
 
-> 面向用户的使用说明见根目录 `README.md`；发布与版本历史见 `CHANGELOG.md` 与 `docs/INTERNAL_CHANGELOG.md`。
+> 面向用户的使用说明见根目录 `README.md`；版本历史见 `CHANGELOG.md`。
 
 ## 模块结构
 
