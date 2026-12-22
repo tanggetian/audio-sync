@@ -12,12 +12,14 @@ import com.audiostream.minisync.sync.PlaybackScheduler
 import com.audiostream.minisync.sync.PlaybackTimeline
 
 /**
- * 接收端播放管线（4ms 循环）：
- * 抖动缓冲 → 提前 30ms 解码（Opus 非阻塞喂入 / ADPCM 同步解码）→ readyQueue(8)
- * → 到期提交给 AudioPlayer（15ms 节流、队列>=2 等待、迟到>80ms 丢弃）
+ * 接收端播放管线（4ms 循环，帧格式参数按 receiver.frameDurationMs() 派生，支持 5ms/20ms）：
+ * 抖动缓冲 → 提前 30ms 解码（Opus 非阻塞喂入 / ADPCM 同步解码 / PCM 直通）→ readyQueue（20ms 档 8 帧、5ms 档 40 帧）
+ * → 到期提交给 AudioPlayer（20ms 档 15ms 节流、5ms 档 4ms 节流；队列>=2 等待；迟到>80ms 丢弃）
  * → 漂移校正速率（contentLag vs D - sinkLatency）。
  *
- * 欠载：连续空档 >=20ms 只记一次 underrun 并每 20ms 补静音帧；
+ * PCM 直通：flags 含 [Protocol.FLAG_PCM] 时跳过解码直接入队，序号缺口用 [PcmConceal] 隐蔽
+ * （×1/4、×1/16、静音，最多 8 帧，时间戳按缺失帧数回推）。
+ * 欠载：连续空档 >= 单帧时长只记一次 underrun 并每帧长补静音帧；
  * 看门狗：解码器/播放器异常按 5s 内最多 2 次重建，超限报错并 500ms 退避。
  */
 class ReceiverPlayback(
@@ -28,10 +30,28 @@ class ReceiverPlayback(
     /** 已解码待提交帧：PCM 数据、有效字节数与采集时间戳（用于推算提交/播放时刻）。 */
     private class ReadyFrame(val pcm: ByteArray, val size: Int, val captureTsUs: Long)
 
-    // 已解码待提交帧队列（容量 READY_QUEUE_CAPACITY）：按序提交，满时丢最旧并计入溢出
+    // 当前生效的帧时长（毫秒）：5ms（无损 PCM）或 20ms（Opus/ADPCM），随会话帧时长刷新
+    private var frameDurationMs = DEFAULT_FRAME_DURATION_MS
+    // 单帧时长（微秒）
+    private var frameDurationUs = frameDurationMs * 1000L
+    // 单帧 PCM 字节数：采样率 × 帧时长 × 2 字节 × 声道数（20ms=3840，5ms=960）
+    private var frameBytes = SAMPLE_RATE * frameDurationMs / 1000 * 2 * CHANNELS
+    // readyQueue 容量（帧）：20ms 档 8，5ms 档 40
+    private var readyQueueCapacity = DEFAULT_READY_QUEUE_CAPACITY
+    // 相邻两次提交的最小间隔（微秒）：20ms 档 15ms，5ms 档 4ms
+    private var minSubmitIntervalUs = DEFAULT_MIN_SUBMIT_INTERVAL_US
+    // 欠载期间静音补帧的提交间隔（微秒）：等于单帧时长（20ms 档 20ms，5ms 档 5ms）
+    private var underrunSilenceIntervalUs = frameDurationMs * 1000L
+    // 已解码待提交帧队列（容量 readyQueueCapacity）：按序提交，满时丢最旧并计入溢出
     private val readyQueue = ArrayDeque<ReadyFrame>()
-    // 预分配的静音帧：欠载期间用于补静音，避免重复分配
-    private val silenceFrame = ByteArray(FRAME_BYTES)
+    // 预分配的静音帧：欠载期间用于补静音，避免重复分配（帧长变化时重建）
+    private var silenceFrame = ByteArray(frameBytes)
+    // PCM 直通最近已入队帧的序号：-1 表示尚未收到（复位/快速对齐后清空），用于检测丢包缺口
+    private var lastPcmSeq = -1L
+    // PCM 直通最近已入队帧的采集时间戳（us）
+    private var lastPcmCaptureTsUs = 0L
+    // PCM 直通最近已入队帧的负载：作为丢包隐蔽的衰减源，复位后置空
+    private var lastPcmBytes: ByteArray? = null
 
     // 漂移/误差调度器：按内容滞后与目标延迟计算变速倍率，并记录提交偏差/背压/欠载
     private val scheduler = PlaybackScheduler()
@@ -134,6 +154,10 @@ class ReceiverPlayback(
         if (snap.sessionGeneration != lastGeneration) {
             resetPlaybackState(snap.sessionGeneration)
         }
+        // 帧时长变化（5ms/20ms 协商切换）：刷新派生参数并重置播放状态，播放器按新帧长重建
+        if (receiver.frameDurationMs() != frameDurationMs) {
+            resetPlaybackState(snap.sessionGeneration)
+        }
 
         // 确保播放器可用（缺失/停止时按看门狗重建），重建失败则本轮跳过
         val p = ensurePlayer(now) ?: return
@@ -154,6 +178,10 @@ class ReceiverPlayback(
             pendingFeedFrame = null
             p.clearPending()
             p.resetResampler()
+            // 清空 PCM 直通连续性状态，避免跨对齐点补出虚假隐蔽帧
+            lastPcmSeq = -1L
+            lastPcmCaptureTsUs = 0L
+            lastPcmBytes = null
         }
 
         // 1) 排空解码器已产出的 PCM
@@ -179,18 +207,22 @@ class ReceiverPlayback(
                     // 从抖动缓冲取出已到期帧：ADPCM 直接同步解码入队，Opus 留给异步喂入
                     val frame = receiver.pollDueFrame(now, sinkLatencyUs)
                     if (frame != null) {
-                        // 协议 flags bit0 标记 ADPCM 编码
-                        if ((frame.flags and Protocol.FLAG_ADPCM) != 0) {
-                            try {
-                                val pcm = adpcmDecoder.decode(frame.data, frame.data.size)
-                                if (pcm != null && pcm.isNotEmpty()) {
-                                    enqueueReady(pcm, pcm.size, frame.captureTsUs)
+                        val flags = frame.flags
+                        when {
+                            // 协议 flags bit1 标记无损 PCM：跳过解码直接入队，缺口由 handlePcmFrame 隐蔽
+                            (flags and Protocol.FLAG_PCM) != 0 -> handlePcmFrame(frame)
+                            // 协议 flags bit0 标记 ADPCM 编码
+                            (flags and Protocol.FLAG_ADPCM) != 0 -> {
+                                try {
+                                    val pcm = adpcmDecoder.decode(frame.data, frame.data.size)
+                                    if (pcm != null && pcm.isNotEmpty()) {
+                                        enqueueReady(pcm, pcm.size, frame.captureTsUs)
+                                    }
+                                } catch (t: Throwable) {
+                                    AppLog.w(TAG, "ADPCM 解码异常：${t.message}")
                                 }
-                            } catch (t: Throwable) {
-                                AppLog.w(TAG, "ADPCM 解码异常：${t.message}")
                             }
-                        } else {
-                            pendingFeedFrame = frame
+                            else -> pendingFeedFrame = frame
                         }
                     }
                 }
@@ -248,7 +280,7 @@ class ReceiverPlayback(
                 // 未到应播放时刻，保留队首等待下一轮
                 if (now < idealSubmit) break
                 // 提交节流：控制最小提交间隔，避免瞬时批量写入 AudioTrack
-                if (now - lastSubmitUs < MIN_SUBMIT_INTERVAL_US) break
+                if (now - lastSubmitUs < minSubmitIntervalUs) break
                 // 播放器队列已有积压时暂停提交并上报背压（同一帧只报一次）
                 if (p.queueDepth() >= 2) {
                     if (lastBackpressureFrame !== rf) {
@@ -285,7 +317,7 @@ class ReceiverPlayback(
                 nextNotDue = now < PlaybackTimeline.decodeTriggerUs(ideal)
             }
             // 到达补静音间隔：首次进入欠载时计数并通知调度器，之后按间隔补静音帧
-            if (nextNotDue && now - lastSubmitUs >= UNDERRUN_SILENCE_INTERVAL_US) {
+            if (nextNotDue && now - lastSubmitUs >= underrunSilenceIntervalUs) {
                 if (!inUnderrun) {
                     receiver.noteUnderrun()
                     scheduler.reportSinkUnderrun()
@@ -311,12 +343,48 @@ class ReceiverPlayback(
         }
     }
 
+    /**
+     * PCM 直通帧入 readyQueue：若与上一帧序号不连续（丢包），先按 [PcmConceal] 插入隐蔽帧
+     * （×1/4、×1/16、静音，最多 [PcmConceal.MAX_CONCEAL_FRAMES] 帧），
+     * 时间戳按缺失帧数向前回推（frame.captureTsUs - missing*frameDurationUs + (i-1)*frameDurationUs）。
+     */
+    private fun handlePcmFrame(frame: JitterBuffer.Frame) {
+        val prevSeq = lastPcmSeq
+        if (prevSeq >= 0L && frame.seq > prevSeq + 1L) {
+            val missing = (frame.seq - prevSeq - 1L)
+                .coerceAtMost(PcmConceal.MAX_CONCEAL_FRAMES.toLong()).toInt()
+            val baseTs = frame.captureTsUs - missing * frameDurationUs
+            for (i in 1..missing) {
+                val pcm = PcmConceal.conceal(lastPcmBytes ?: ByteArray(frameBytes), frameBytes, i)
+                enqueueReady(pcm, pcm.size, baseTs + (i - 1) * frameDurationUs)
+            }
+        }
+        enqueueReady(frame.data, frame.data.size, frame.captureTsUs)
+        lastPcmSeq = frame.seq
+        lastPcmCaptureTsUs = frame.captureTsUs
+        lastPcmBytes = frame.data
+    }
+
+    /** 按会话帧时长（5ms/20ms）刷新全部帧格式派生参数；非 5ms 取值统一回落到 20ms 档。 */
+    private fun applyFrameFormat(frameMs: Int) {
+        val ms = if (frameMs == FRAME_MS_5) FRAME_MS_5 else DEFAULT_FRAME_DURATION_MS
+        val msChanged = ms != frameDurationMs
+        frameDurationMs = ms
+        frameDurationUs = ms * 1000L
+        frameBytes = SAMPLE_RATE * ms / 1000 * 2 * CHANNELS
+        readyQueueCapacity = if (ms == FRAME_MS_5) READY_QUEUE_CAPACITY_5MS else DEFAULT_READY_QUEUE_CAPACITY
+        minSubmitIntervalUs = if (ms == FRAME_MS_5) MIN_SUBMIT_INTERVAL_US_5MS else DEFAULT_MIN_SUBMIT_INTERVAL_US
+        underrunSilenceIntervalUs = ms * 1000L
+        // 静音帧大小跟随帧字节数，仅帧长变化时重建
+        if (msChanged) silenceFrame = ByteArray(frameBytes)
+    }
+
     /** 已解码 PCM 入 readyQueue：队列满时丢最旧帧并计入溢出丢弃；空数据直接忽略。 */
     private fun enqueueReady(pcm: ByteArray, size: Int, captureTsUs: Long) {
         val safeSize = size.coerceIn(0, pcm.size)
         if (safeSize <= 0) return
         val copy = if (safeSize == pcm.size) pcm else pcm.copyOf(safeSize)
-        if (readyQueue.size >= READY_QUEUE_CAPACITY) {
+        if (readyQueue.size >= readyQueueCapacity) {
             readyQueue.removeFirst()
             receiver.notePlaybackOverflowDrop()
         }
@@ -376,7 +444,7 @@ class ReceiverPlayback(
         val p = AudioPlayer(
             sampleRate = SAMPLE_RATE,
             channelCount = CHANNELS,
-            frameDurationMs = FRAME_DURATION_MS,
+            frameDurationMs = this.frameDurationMs,
             usage = AudioAttributes.USAGE_MEDIA,
             contentType = AudioAttributes.CONTENT_TYPE_MUSIC,
             outputLatencyHintMs = outputLatencyProvider(),
@@ -404,7 +472,7 @@ class ReceiverPlayback(
         return p
     }
 
-    /** 会话切换/不可播放/快速对齐时重置播放侧全部状态，并将各类丢弃计数快照对齐当前值。 */
+    /** 会话切换/不可播放/帧长变化时重置播放侧全部状态，并将各类丢弃计数快照对齐当前值。 */
     private fun resetPlaybackState(gen: Int) {
         val p = player
         try {
@@ -412,10 +480,21 @@ class ReceiverPlayback(
             p?.resetResampler()
         } catch (_: Throwable) {
         }
+        // 帧格式按当前会话刷新；帧时长变化时旧播放器按旧帧长构造，需停止并交由 ensurePlayer 按新帧长重建
+        val prevFrameMs = frameDurationMs
+        applyFrameFormat(receiver.frameDurationMs())
+        if (frameDurationMs != prevFrameMs && p != null) {
+            player = null
+            try { p.stop() } catch (_: Throwable) {}
+        }
         scheduler.reset()
         readyQueue.clear()
         pendingFeedFrame = null
         lastBackpressureFrame = null
+        // 清空 PCM 直通连续性状态，避免跨会话/跨帧长补出虚假隐蔽帧
+        lastPcmSeq = -1L
+        lastPcmCaptureTsUs = 0L
+        lastPcmBytes = null
         hasStarted = false
         inUnderrun = false
         lastSubmitUs = 0L
@@ -496,6 +575,9 @@ class ReceiverPlayback(
         lastBackpressureFrame = null
         lastDecoderBacklogDrops = 0L
         lastPlayerDrops = 0L
+        lastPcmSeq = -1L
+        lastPcmCaptureTsUs = 0L
+        lastPcmBytes = null
         adpcmDecoder.reset()
         hasStarted = false
         inUnderrun = false
@@ -508,16 +590,18 @@ class ReceiverPlayback(
         private const val SAMPLE_RATE = 48_000
         // 输出声道数（立体声）
         private const val CHANNELS = 2
-        // 单帧时长（毫秒），与源端帧长一致
-        private const val FRAME_DURATION_MS = 20
-        // 单帧 PCM 字节数：采样率 × 帧时长 × 2 字节 × 声道数
-        private const val FRAME_BYTES = SAMPLE_RATE * FRAME_DURATION_MS / 1000 * 2 * CHANNELS
-        // 已解码待提交队列容量（帧），超出丢最旧并计溢出
-        private const val READY_QUEUE_CAPACITY = 8
-        // 相邻两次提交的最小间隔（微秒），用于提交节流
-        private const val MIN_SUBMIT_INTERVAL_US = 15_000L
-        // 欠载期间静音补帧的提交间隔（微秒）
-        private const val UNDERRUN_SILENCE_INTERVAL_US = 20_000L
+        // 默认单帧时长（毫秒）：会话未协商 5ms 时按 20ms 档运行（Opus/ADPCM）
+        private const val DEFAULT_FRAME_DURATION_MS = 20
+        // 5ms 帧时长（毫秒）：无损 PCM 直通档
+        private const val FRAME_MS_5 = 5
+        // readyQueue 默认容量（帧，20ms 档），超出丢最旧并计溢出
+        private const val DEFAULT_READY_QUEUE_CAPACITY = 8
+        // 5ms 帧时长下的 readyQueue 容量（帧）
+        private const val READY_QUEUE_CAPACITY_5MS = 40
+        // 默认提交最小间隔（微秒，20ms 档），用于提交节流
+        private const val DEFAULT_MIN_SUBMIT_INTERVAL_US = 15_000L
+        // 5ms 帧时长下的提交最小间隔（微秒）
+        private const val MIN_SUBMIT_INTERVAL_US_5MS = 4_000L
         // 输出端延迟估计的刷新周期（微秒）
         private const val SINK_LATENCY_REFRESH_US = 1_000_000L
         // 输出延迟夹取上限（毫秒）

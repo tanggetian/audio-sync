@@ -561,6 +561,12 @@ class ReceiverSession(
     @Synchronized
     fun delayMs(): Int = delayMs
 
+    /**
+     * 当前会话的帧时长（毫秒）。
+     * 目前固定返回 20ms（与既有 20ms 播放行为一致）；Task 10 将改为返回 HELLO_ACK 协商后的帧时长（5ms/20ms）。
+     */
+    fun frameDurationMs(): Int = 20
+
     /** 记录一次欠载（D 刚抬升的抑制期内忽略）。 */
     @Synchronized
     fun noteUnderrun() {
