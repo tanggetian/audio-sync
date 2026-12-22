@@ -1,39 +1,60 @@
 /**
- * 音频/控制 UDP 端口：提供单收包线程、fanout 单播发送线程与同步控制包发送能力。
+ * 音频/控制 UDP 端口：提供单收包线程、fanout 单播/组播发送线程与同步控制包发送能力。
  */
 package com.audiostream.minisync.transport
 
 import com.audiostream.minisync.core.AppLog
+import com.audiostream.minisync.core.TransportMode
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.net.SocketException
 import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 音频/控制 UDP 端口。
  * - 单接收线程：收包拷贝后回调 onPacket；
- * - 单发送线程：消费 fanout 队列，向 fanoutTargets 快照逐目标单播；
+ * - 单发送线程：消费 fanout 队列，按当前音频传输模式选择组播单发或向 fanoutTargets 快照逐目标单播；
  * - sendTo 同步发送（控制包/单播回复），与 fanout 发送线程用锁互斥；
+ * - sendMulticast 同步发送组播包（探测包/组播音频），与其它发送共用 sendLock；
+ * - 组播能力基于 MulticastSocket（仍继承自 DatagramSocket），支持加入/离开组播组与发送目标管理；
  * - fanout 队列容量 32 帧，满丢最旧并计 droppedFrames。
  */
 class UdpPort(private val bindPort: Int) {
     /** 保护 socket 与收发线程生命周期（start/stop）的互斥锁。 */
     private val lock = Any()
-    /** 串行化底层 DatagramSocket.send；sendTo 与 fanout 发送线程共用。 */
+    /** 串行化底层 DatagramSocket.send；sendTo、sendMulticast 与 fanout 发送线程共用。 */
     private val sendLock = Any()
     /** fanout 待发送帧队列（有界阻塞队列）；发送线程消费，满时入队方负责丢弃最旧帧。 */
     private val audioQueue = LinkedBlockingDeque<ByteArray>(FANOUT_QUEUE_CAPACITY)
 
     /** @Volatile 当前 socket；stop 时置 null，关闭 socket 可唤醒阻塞中的 receive。 */
-    @Volatile private var socket: DatagramSocket? = null
+    @Volatile private var socket: MulticastSocket? = null
     /** @Volatile 运行标志，控制收发线程退出。 */
     @Volatile private var running = false
     /** 接收线程（daemon）；仅在 lock 内读写。 */
     private var recvThread: Thread? = null
     /** fanout 发送线程（daemon）；仅在 lock 内读写。 */
     private var sendThread: Thread? = null
+
+    /** 组播发送目标组地址（IPv4 四字节打包为 Int）；0 表示未配置。 */
+    @Volatile private var multicastGroup: Int = 0
+    /** 组播发送目标端口；<= 0 表示未配置。 */
+    @Volatile private var multicastPort: Int = 0
+    /** 当前音频传输模式；默认单播扇出。 */
+    @Volatile private var audioTransport: TransportMode = TransportMode.UNICAST
+    /** 当前已加入的组播组地址；0 表示未加入。 */
+    @Volatile private var joinedGroup: Int = 0
+    /** 当前已加入的组播端口。 */
+    @Volatile private var joinedPort: Int = 0
+    /** 加入组播组时实际使用的网络接口；leaveGroup 必须传入同一接口，null 表示默认接口。 */
+    @Volatile private var joinedInterface: NetworkInterface? = null
 
     /** 实际绑定端口；-1 表示未绑定（bindPort 为 0 时由系统分配临时端口）。 */
     @Volatile var localPort: Int = -1
@@ -46,11 +67,11 @@ class UdpPort(private val bindPort: Int) {
 
     /** fanout 队列满时丢弃的最旧帧累计数（原子累加，可无锁读取）。 */
     private val _droppedFrames = AtomicLong(0)
-    /** 成功向至少一个目标发送的 fanout 帧累计数（原子累加）。 */
+    /** 成功发送的 fanout 帧累计数（单播扇出或组播单发成功均计入，原子累加）。 */
     private val _fanoutFramesSent = AtomicLong(0)
     /** 已接收数据报累计数（原子累加）。 */
     private val _receivedPackets = AtomicLong(0)
-    /** 发送失败累计次数（含 sendTo 与 fanout，原子累加）。 */
+    /** 发送失败累计次数（含 sendTo、sendMulticast 与 fanout，原子累加）。 */
     private val _sendErrors = AtomicLong(0)
 
     /** 因队列满被丢弃的 fanout 帧累计数。 */
@@ -67,10 +88,16 @@ class UdpPort(private val bindPort: Int) {
         synchronized(lock) {
             if (running) return true
             return try {
-                val s = DatagramSocket(null)
+                // 使用无参绑定构造 MulticastSocket，再自行设置复用/广播后 bind，保持原有绑定语义
+                val s = MulticastSocket(null)
                 // 允许地址复用与广播发送
                 s.reuseAddress = true
                 s.broadcast = true
+                // 组播 TTL 固定为 1（仅本链路可达）；设置失败不影响绑定流程
+                try {
+                    s.timeToLive = 1
+                } catch (_: Throwable) {
+                }
                 // 调大收发缓冲区；设置失败不影响绑定流程
                 try {
                     s.sendBufferSize = BUFFER_SIZE
@@ -110,6 +137,8 @@ class UdpPort(private val bindPort: Int) {
             send = sendThread
             recvThread = null
             sendThread = null
+            // 关闭 socket 前先退出已加入的组播组，避免残留组播成员关系
+            leaveMulticast()
             // 持锁关闭 socket，唤醒阻塞中的 receive
             closeSocket()
         }
@@ -134,6 +163,109 @@ class UdpPort(private val bindPort: Int) {
     private fun closeQuietly() {
         running = false
         closeSocket()
+    }
+
+    /**
+     * 设置组播发送目标（探测包/组播音频使用）。
+     * @param group IPv4 组地址按四字节打包为 Int：`(a shl 24) or (b shl 16) or (c shl 8) or d`
+     * @param port 目标组播端口
+     */
+    fun setMulticastAddress(group: Int, port: Int) {
+        multicastGroup = group
+        multicastPort = port
+    }
+
+    /** 清除组播发送目标（仅复位发送目标地址，不影响已加入的接收组播组）。 */
+    fun clearMulticastAddress() {
+        multicastGroup = 0
+        multicastPort = 0
+    }
+
+    /**
+     * 切换音频发送模式。
+     * - [TransportMode.UNICAST]：sendLoop 走 fanoutTargets 逐目标单播；
+     * - [TransportMode.MULTICAST]：sendLoop 只向组播目标发送一次；未配置组播地址时自动退回单播扇出，避免丢流。
+     * @return 端口未运行时返回 false 且不修改；否则记录模式并返回 true
+     */
+    fun setAudioTransport(mode: TransportMode): Boolean {
+        if (!running || socket == null) return false
+        audioTransport = mode
+        return true
+    }
+
+    /**
+     * 直接向当前组播目标发送一个数据报（探测包/组播音频），与其它发送共用 sendLock。
+     * 参数非法或发送异常时返回 false；发送异常计入 sendErrors。
+     */
+    fun sendMulticast(data: ByteArray, length: Int): Boolean {
+        val s = socket ?: return false
+        val g = multicastGroup
+        val p = multicastPort
+        // 组地址/端口未配置或长度非法时直接失败
+        if (g == 0 || p <= 0 || length <= 0 || length > data.size) return false
+        // 截断到协议单数据报上限
+        val len = length.coerceAtMost(MAX_DATAGRAM)
+        return try {
+            val addr = InetSocketAddress(multicastGroupToAddress(g), p)
+            synchronized(sendLock) {
+                s.send(DatagramPacket(data, 0, len, addr))
+            }
+            true
+        } catch (t: Throwable) {
+            _sendErrors.incrementAndGet()
+            if (running) AppLog.w(TAG, "sendMulticast 失败: ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 在已绑定的 socket 上加入组播组（接收端调用）。
+     * 优先选取第一个 up 且非回环、拥有 IPv4 地址的网络接口；找不到时使用默认接口（null）。
+     * 加入失败记录日志并返回 false；重复加入同一组/端口幂等返回 true。
+     */
+    fun joinMulticast(group: Int, port: Int): Boolean {
+        val s = socket ?: return false
+        if (group == 0 || port <= 0) return false
+        // 已加入同一组播组/端口：幂等成功
+        if (joinedGroup == group && joinedPort == port) return true
+        // 切换到其他组播组前先退出旧组，避免残留成员关系
+        if (joinedGroup != 0) leaveMulticast()
+        return try {
+            val addr = InetSocketAddress(multicastGroupToAddress(group), port)
+            val nif = findIpv4Interface()
+            synchronized(lock) {
+                // 记录实际使用的接口，leaveGroup 时必须传入同一接口
+                s.joinGroup(addr, nif)
+                joinedGroup = group
+                joinedPort = port
+                joinedInterface = nif
+            }
+            true
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "加入组播组失败: ${t.message}")
+            false
+        }
+    }
+
+    /** 退出当前已加入的组播组；使用加入时记录的同一网络接口，可重复调用。 */
+    fun leaveMulticast() {
+        val s = socket ?: return
+        val g = joinedGroup
+        val p = joinedPort
+        val nif = joinedInterface
+        if (g == 0 || p <= 0) return
+        try {
+            val addr = InetSocketAddress(multicastGroupToAddress(g), p)
+            synchronized(lock) {
+                if (nif != null) s.leaveGroup(addr, nif) else s.leaveGroup(addr, null)
+            }
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "退出组播组失败: ${t.message}")
+        } finally {
+            joinedGroup = 0
+            joinedPort = 0
+            joinedInterface = null
+        }
     }
 
     /** 同步发送（控制包/单播回复），线程安全。 */
@@ -201,19 +333,29 @@ class UdpPort(private val bindPort: Int) {
         }
     }
 
-    /** 发送循环：限时轮询 fanout 队列，取目标快照逐目标单播；队列空闲或目标为空直接跳过，停止时中断退出。 */
+    /**
+     * 发送循环：限时轮询 fanout 队列。
+     * - MULTICAST 且已配置组播目标：只向组播组发送一次；
+     * - 否则（UNICAST，或 MULTICAST 未配置组播地址而回退）：取目标快照逐目标单播，无目标直接丢弃；
+     * 停止时中断退出。
+     */
     private fun sendLoop(s: DatagramSocket) {
         while (running) {
             try {
                 // 限时等待下一帧，超时后回到循环检查 running
-                val packet = audioQueue.pollFirst(20, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                val packet = audioQueue.pollFirst(20, TimeUnit.MILLISECONDS) ?: continue
+                // 组播模式且已配置组播目标：单次发送到组播组
+                if (audioTransport == TransportMode.MULTICAST && multicastGroup != 0 && multicastPort > 0) {
+                    if (sendMulticast(packet, packet.size)) _fanoutFramesSent.incrementAndGet()
+                    continue
+                }
                 // 每帧发送前取目标快照；无目标时该帧直接丢弃
                 val targets = fanoutTargets?.invoke() ?: emptyList()
                 if (targets.isEmpty()) continue
                 var sentAny = false
                 for (target in targets) {
                     try {
-                        // 与 sendTo 共用 sendLock，避免多线程并发操作同一 DatagramSocket
+                        // 与 sendTo/sendMulticast 共用 sendLock，避免多线程并发操作同一 DatagramSocket
                         synchronized(sendLock) {
                             s.send(DatagramPacket(packet, 0, packet.size, target))
                         }
@@ -234,7 +376,7 @@ class UdpPort(private val bindPort: Int) {
         }
     }
 
-    /** 端口号、数据报上限、缓冲/队列容量与线程 join 工具。 */
+    /** 端口号、数据报上限、缓冲/队列容量与工具方法。 */
     companion object {
         /** 日志标签。 */
         private const val TAG = "UdpPort"
@@ -248,6 +390,35 @@ class UdpPort(private val bindPort: Int) {
         private const val BUFFER_SIZE = 64 * 1024
         /** fanout 队列容量（帧）；满时丢最旧帧并计入 droppedFrames。 */
         private const val FANOUT_QUEUE_CAPACITY = 32
+
+        /**
+         * 将 IPv4 四字节打包的组地址 Int 转为 [InetAddress]。
+         * @param group `(a shl 24) or (b shl 16) or (c shl 8) or d`
+         */
+        fun multicastGroupToAddress(group: Int): InetAddress = InetAddress.getByAddress(
+            byteArrayOf(
+                ((group ushr 24) and 0xFF).toByte(),
+                ((group ushr 16) and 0xFF).toByte(),
+                ((group ushr 8) and 0xFF).toByte(),
+                (group and 0xFF).toByte(),
+            ),
+        )
+
+        /** 选取第一个 up 且非回环、拥有 IPv4 地址的网络接口；找不到返回 null（使用默认接口）。 */
+        private fun findIpv4Interface(): NetworkInterface? {
+            return try {
+                val all = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
+                all.firstOrNull { nif ->
+                    try {
+                        nif.isUp && !nif.isLoopback && nif.inetAddresses.toList().any { it is Inet4Address }
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
 
         /** 限时 join 线程并吞掉异常；t 为 null 时直接返回。 */
         private fun joinQuietly(t: Thread?, ms: Long) {
