@@ -15,12 +15,12 @@
 
 ```kotlin
 defaultConfig {
-    versionCode = 5      // 必须大于已发布版本，否则无法覆盖安装
-    versionName = "1.0.1"
+    versionCode = 6      // 必须大于已发布版本，否则无法覆盖安装
+    versionName = "1.1.1"
 }
 ```
 
-同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）。
+当前已发布 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容）。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
 
 ## 3. 构建与验证
 
@@ -34,11 +34,11 @@ defaultConfig {
 ## 4. 校验并归档 APK
 
 ```powershell
-# Build-Tools 路径按本机 ANDROID_HOME 替换（需 34.0.0）
-& "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --print-certs "app\build\outputs\apk\release\app-release.apk"
+# Build-Tools 路径按本机 ANDROID_HOME 替换（34.0.0 或已安装的 35.0.0 均可）
+& "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app\build\outputs\apk\release\app-release.apk"
 & "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "app\build\outputs\apk\release\app-release.apk"
-Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-v1.0.1.apk" -Force
-Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.0.1.apk"
+Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-v1.1.1.apk" -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.1.1.apk"
 ```
 
 把文件大小与 SHA256 记入 `CHANGELOG.md`（或 Release 说明）。
@@ -48,9 +48,10 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.0.1.apk"
 ## 5. 提交与打标签
 
 ```powershell
-git add -A
-git commit -m "release: v1.0.1"
-git tag -a v1.0.1 -m "音频同步 v1.0.1"
+# 只暂存需要发布/公开的文件，不要把本地未跟踪文档、dist/ 等带入
+git add app/build.gradle.kts CHANGELOG.md README.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/RELEASE.md
+git commit -m "release: v1.1.1"
+git tag -a v1.1.1 -m "音频同步 v1.1.1"
 git log --oneline --decorate -5
 ```
 
@@ -65,20 +66,24 @@ git push origin main --tags
 在 GitHub 仓库页面（Releases → Draft a new release）创建 Release，并把 APK 作为附件上传（`dist/` 不入库，用户从 Release 下载）。也可以使用 GitHub CLI：
 
 ```powershell
-gh release create v1.0.1 "dist\audio-sync-v1.0.1.apk#audio-sync-v1.0.1.apk" --title "音频同步 v1.0.1" --notes "1.0.1 更新说明（从 CHANGELOG.md 摘录）"
+gh release create v1.1.1 "dist\audio-sync-v1.1.1.apk#audio-sync-v1.1.1.apk" --title "音频同步 v1.1.1" --notes "1.1.1 更新说明（从 CHANGELOG.md 摘录）"
 ```
 
-- Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）。
-- 同步更新 README 顶部版本徽章与下载说明；界面有变化时重新截取 `docs/images/source.png`、`docs/images/receiver.png`。
-- 仓库 About 建议：描述「局域网 Wi‑Fi 音频同步 Android App（1 发送端 + 多接收端，Opus/ADPCM）」；Topics 可填 `android`、`kotlin`、`jetpack-compose`、`audio-sync`、`wifi`、`opus`、`udp`。
+- Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）；涉及协议变更或兼容性要求（如 1.1 不兼容 1.0、需全部设备升级、无损带宽与组播条件）时在 Release 说明中明确提示。
+- 同步更新 README 顶部版本徽章、APK 体积与下载说明；界面有变化时重新截取 `docs/images/source.png`、`docs/images/receiver.png`。
+- 仓库 About 建议：描述「局域网 Wi‑Fi 音频同步 Android App（1 发送端 + 多接收端，4 档音质，单播/组播）」；Topics 可填 `android`、`kotlin`、`jetpack-compose`、`audio-sync`、`wifi`、`opus`、`udp`、`multicast`。
 - 仓库采用 GPL-3.0 `LICENSE`；如调整许可证需同步更新 `README.md` 中的许可说明。
 
 ## 7. 真机验收（发布前必做）
 
-- 覆盖安装：同签名升级路径（`adb install -r`）必须成功；换签名则需先卸载。
+按 `docs/ARCHITECTURE.md`「真机验收清单」执行并记录结果：
+
+- 覆盖安装：同签名升级路径（`adb install -r`）必须成功；换签名则需先卸载；确认所有设备升级到同一协议版本（1.1 与 1.0 不兼容）。
 - 发送端 + 接收端实际出声与同步、接管与音量键、停止后媒体音量恢复。
+- 4 档音质（无损 PCM / 高 384k / 标准 256k / 省流 128k）听感、带宽与 Opus 降级显示；PCM 丢包隐蔽。
+- 组播：自动探测切换组播成功、组播异常自动回退单播、手动组播/单播，路由/AP 需支持组播并关闭 AP 隔离。
+- 延迟自动抬升与两段式回落；多接收端（含 8+ 台）真实 Wi-Fi、锁屏切后台/网络切换重新加入与 30 分钟稳定性。
 - Android 13+ 通知权限、锁屏与后台运行、MediaProjection 授权流程。
-- 多接收端真实 Wi-Fi 与 30 分钟稳定性。
 
 ## 8. 备注
 

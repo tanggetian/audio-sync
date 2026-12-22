@@ -5,20 +5,20 @@
 ## 环境要求
 
 - JDK 17（配置 `JAVA_HOME`）
-- Android SDK（配置 `ANDROID_HOME` / `ANDROID_SDK_ROOT`）：Platform 34、Build-Tools 34.0.0
+- Android SDK（配置 `ANDROID_HOME` / `ANDROID_SDK_ROOT`）：Platform 34、Build-Tools 34.0.0（apksigner 也可使用已安装的 35.0.0）
 - Gradle 8.9 wrapper（仓库自带，无需单独安装）
 - Kotlin 1.9.24、Jetpack Compose（BOM 2024.06.00）、AGP 8.5.2
 
 ## 工程结构
 
 - `app/`：应用模块（`src/main/java/com/audiostream/minisync/`、`src/main/res/`、`src/test/`）
-  - `core/`：协议、会话状态机、同步引擎
-  - `sync/`：时钟同步、抖动缓冲、自适应延迟、播放调度/重采样、统计
-  - `codec/`：Opus/ADPCM 编解码与编码泵
-  - `playback/`：接收播放管线与 AudioTrack 封装
-  - `capture/`、`source/`：系统内录与源端管线
+  - `core/`：协议 v2、会话状态机（含组播探测/回退）、音质档位与传输策略、同步引擎
+  - `sync/`：时钟同步、抖动缓冲（按 5ms/20ms 帧时长配置容量）、自适应延迟、播放调度/重采样、统计
+  - `codec/`：Opus/ADPCM 编解码、PCM 无损直通（RawPcmCodec）与编码泵
+  - `playback/`：接收播放管线、AudioTrack 封装与 PCM 丢包隐蔽
+  - `capture/`、`source/`：系统内录与源端管线（无损档 5ms 拆分子帧）
   - `takeover/`：本机发声与音量接管
-  - `transport/`：UDP、发现、扇出
+  - `transport/`：UDP（单播/组播）、发现、扇出
   - `service/`、`ui/`、`util/`：前台服务、Compose 界面、权限
 - `docs/`：架构说明、开发构建、发布流程与 README 截图
 - `.gitignore` 已忽略 `build/`、`dist/`、`keystore/` 等本地目录与产物
@@ -49,7 +49,7 @@
 ./gradlew --no-daemon :app:testDebugUnitTest
 ```
 
-共 15 个测试类、124 项纯 JVM 单元测试（无需设备或模拟器）。若工程路径包含非 ASCII 字符（如中文目录）导致个别环境 Gradle test worker 报 `ClassNotFoundException`，可将工程放到纯 ASCII 路径后运行，或先执行 `:app:compileDebugUnitTestKotlin` 再用 JUnitCore 直接运行已编译的测试类。
+共 19 个测试类、164 项纯 JVM 单元测试（无需设备或模拟器），覆盖协议 v2、音质档位、组播探测/回退（MulticastLoopbackTest）、PCM 5ms 与丢包隐蔽、两段式慢降等。若工程路径包含非 ASCII 字符（如中文目录）导致个别环境 Gradle test worker 报 `ClassNotFoundException`，可将工程放到纯 ASCII 路径后运行，或先执行 `:app:compileDebugUnitTestKotlin` 再用 JUnitCore 直接运行已编译的测试类。
 
 ## 签名
 
@@ -60,7 +60,7 @@
 
 ## 版本管理
 
-- 使用 Git 管理（`main` 分支）；`versionCode` 必须单调递增（否则无法覆盖安装）；`versionName` 使用三段式。
+- 使用 Git 管理（发布分支 `main`）；`versionCode` 必须单调递增（否则无法覆盖安装）；`versionName` 使用三段式。当前版本 1.1.0（`versionCode = 5`，协议 v2，与 1.0 不兼容）。
 - 每次发布：更新 `app/build.gradle.kts` 版本号 → 更新用户向 `CHANGELOG.md`（简短）与 `README.md` 必要信息 → 按 `docs/RELEASE.md` 构建、校验、归档 APK → 提交并打标签。
 - 内部复核记录、详细验证日志等不适合公开的内容请保存在仓库外的本地目录或已忽略的 `.internal/` 中，不要提交。
 
