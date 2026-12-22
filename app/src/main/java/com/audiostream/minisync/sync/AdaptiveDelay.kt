@@ -5,7 +5,8 @@ package com.audiostream.minisync.sync
  *
  * - 初值 160ms，范围 150..3000ms（MAX_DELAY_MS 可覆盖抖动/拥塞较大的弱网场景）；
  * - 快升：needed > D 且距上次抬升 ≥1s → newD = min(MAX_DELAY_MS, min(needed, D+40))，epoch+1；
- * - 慢降：所有接收端 suggested ≤ D-60 且无迟到/欠载/丢包连续 9s → max(150, D-20)，epoch+1；
+ * - 慢降（两段式）：所有接收端 suggested ≤ D-60 且无迟到/欠载/丢包，首次连续 9s 后
+ *   max(150, D-20)；其后连续保持干净时每 3s 再降 20ms；被脏/空/低报告或抬升打断后重新要求 9s；
  * - 每次变化 epoch 严格递增，接收端忽略更小 epoch。
  */
 class AdaptiveDelayController(
@@ -48,6 +49,9 @@ class AdaptiveDelayController(
     /** 本次“稳定且低报告”连续计时的起点；-1 表示未计时。 */
     private var stableSinceUs: Long = -1L
 
+    /** 是否处于连续慢降阶段：首步 9s 后为 true，后续按 3s 门槛续降；被打断/重置后清零。 */
+    private var continuingFall: Boolean = false
+
     /** 当前延迟换算为微秒（供播放时间轴使用）。 */
     fun delayUs(): Long = delayMs * 1000L
 
@@ -58,8 +62,9 @@ class AdaptiveDelayController(
     @Synchronized
     fun update(nowUs: Long, reports: List<ReceiverReport>): Decision {
         if (reports.isEmpty()) {
-            // 没有活跃接收端/报告不完整：不改变 D，重置稳定计时
+            // 没有活跃接收端/报告不完整：不改变 D，重置稳定计时与连续慢降状态
             stableSinceUs = -1L
+            continuingFall = false
             return Decision(false, delayMs, epoch)
         }
 
@@ -87,11 +92,14 @@ class AdaptiveDelayController(
                     epoch++
                     lastRiseUs = nowUs
                     stableSinceUs = -1L
+                    // 快升由脏/高报告触发，打断连续慢降
+                    continuingFall = false
                     return Decision(true, delayMs, epoch)
                 }
             }
             // 被每秒一次抬升限流：保持当前 D，且不允许慢降
             stableSinceUs = -1L
+            continuingFall = false
             return Decision(false, delayMs, epoch)
         }
 
@@ -100,20 +108,27 @@ class AdaptiveDelayController(
         val allClean = reports.all { it.lateFrames <= 0 && it.underruns <= 0 && it.lossFrames <= 0 }
         if (allLow && allClean) {
             if (stableSinceUs < 0) stableSinceUs = nowUs
-            if (nowUs - stableSinceUs >= SLOW_HOLD_US) {
+            // 首步/重置后需连续干净 9s；已进入连续慢降后每 3s 可再降一步
+            val holdUs = if (continuingFall) SLOW_HOLD_CONTINUE_US else SLOW_HOLD_US
+            if (nowUs - stableSinceUs >= holdUs) {
                 val newDelay = maxOf(MIN_DELAY_MS, delayMs - FALL_STEP_MS)
                 if (newDelay != delayMs) {
                     delayMs = newDelay
                     epoch++
                     stableSinceUs = nowUs
+                    continuingFall = true
                     return Decision(true, delayMs, epoch)
                 }
+                // 已到下限：本轮无法再降，重新按 9s 门槛计时
                 stableSinceUs = nowUs
+                continuingFall = false
             }
             return Decision(false, delayMs, epoch)
         }
 
+        // 脏/低报告打断稳定计时与连续慢降，下次慢降重新要求 9s
         stableSinceUs = -1L
+        continuingFall = false
         return Decision(false, delayMs, epoch)
     }
 
@@ -124,6 +139,7 @@ class AdaptiveDelayController(
         epoch = initialEpoch
         lastRiseUs = Long.MIN_VALUE / 2
         stableSinceUs = -1L
+        continuingFall = false
     }
 
     companion object {
@@ -139,14 +155,17 @@ class AdaptiveDelayController(
         /** 快升步进（ms/次，每秒最多一次）。 */
         const val RISE_STEP_MS = 40
 
-        /** 慢降步进（ms/次，每 9s 稳定期最多一次）。 */
+        /** 慢降步进（ms/次；首步需 9s，之后连续干净时每 3s 一次）。 */
         const val FALL_STEP_MS = 20
 
         /** 仅丢包（无迟到/欠载）时的抬升步进（ms）。 */
         const val LOSS_TRIGGER_MS = 20
 
-        /** 慢降前要求的连续稳定时长（us）。 */
+        /** 慢降首次（或被打断/重置后）要求的连续稳定时长（us）。 */
         const val SLOW_HOLD_US = 9_000_000L
+
+        /** 已进入连续慢降后，后续每一步要求的间隔（us）。 */
+        const val SLOW_HOLD_CONTINUE_US = 3_000_000L
 
         /** 两次快升之间的最小间隔（us）。 */
         const val RISE_INTERVAL_US = 1_000_000L

@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 会话级自适应延迟决策测试：快升限速、慢降阈值与 9s 稳定期、3000ms 上限。 */
+/** 会话级自适应延迟决策测试：快升限速、两段式慢降（首步 9s、续降 3s）与 3000ms 上限。 */
 class AdaptiveDelayControllerTest {
 
     private fun report(
@@ -170,8 +170,8 @@ class AdaptiveDelayControllerTest {
         assertTrue(d.changed)
         assertEquals(150, d.delayMs) // max(150, 160-20)
         assertEquals(2L, d.epoch)
-        // 已到下限：再等 9s 不变、不增 epoch
-        val d2 = c.update(18_000_000L, low)
+        // 已到下限：连续回落进入 3s 间隔后也不再降低、不增 epoch
+        val d2 = c.update(12_000_000L, low)
         assertFalse(d2.changed)
         assertEquals(150, c.delayMs)
         assertEquals(2L, c.epoch)
@@ -210,16 +210,111 @@ class AdaptiveDelayControllerTest {
     }
 
     @Test
-    fun slowDecrease_from200_stepsDownBy20Every9s() {
+    fun slowDecrease_firstStepAfter9s_thenEvery3s() {
         val c = AdaptiveDelayController(initialDelayMs = 200)
         val r = listOf(report(suggested = 150))
-        assertFalse(c.update(0L, r).changed) // 首个低报告开始计时
+        assertFalse(c.update(0L, r).changed)
         assertTrue(c.update(9_000_000L, r).changed)
         assertEquals(180, c.delayMs)
-        assertTrue(c.update(18_000_000L, r).changed)
+        assertFalse(c.update(11_999_999L, r).changed)
+        assertTrue(c.update(12_000_000L, r).changed)
         assertEquals(160, c.delayMs)
-        assertTrue(c.update(27_000_000L, r).changed)
+        assertTrue(c.update(15_000_000L, r).changed)
         assertEquals(150, c.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_3000To160_takesAbout432s() {
+        val c = AdaptiveDelayController(initialDelayMs = 3000)
+        val r = listOf(report(suggested = 150))
+        var t = 0L
+        assertFalse(c.update(t, r).changed) // 开始 9s 计时
+        t = 9_000_000L
+        assertTrue(c.update(t, r).changed)
+        assertEquals(2980, c.delayMs)
+        var steps = 1
+        while (c.delayMs > 160) {
+            t += 3_000_000L
+            val d = c.update(t, r)
+            assertTrue(d.changed)
+            steps++
+            assertTrue(steps <= 200)
+        }
+        assertEquals(160, c.delayMs)
+        assertEquals(142, steps)
+        // 首步 9s + 后续 141 步 * 3s = 432s
+        assertEquals(432_000_000L, t)
+    }
+
+    @Test
+    fun slowDecrease_dirtyReportResetsTo9sHold() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val clean = listOf(report(suggested = 150))
+        assertFalse(c.update(0L, clean).changed)
+        assertTrue(c.update(9_000_000L, clean).changed) // 180，进入连续回落
+        // 9s 降后 1s 出现一次非低报告（不会抬升 D，但会打断连续回落并重置 9s 门槛）
+        assertFalse(
+            c.update(
+                10_000_000L,
+                listOf(report(suggested = 150, late = 0, underruns = 0, loss = 0), report(suggested = 151)),
+            ).changed,
+        )
+        assertFalse(c.update(15_000_000L, clean).changed)
+        assertEquals(180, c.delayMs)
+        // 若未重置回 9s，15s 起 3s 后（18s）就会再降；正确实现此时不应变化
+        assertFalse(c.update(18_000_000L, clean).changed)
+        assertEquals(180, c.delayMs)
+        assertTrue(c.update(24_000_000L, clean).changed)
+        assertEquals(160, c.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_emptyReportResetsTo9sHold() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val clean = listOf(report(suggested = 150))
+        assertFalse(c.update(0L, clean).changed)
+        assertTrue(c.update(9_000_000L, clean).changed) // 180，进入连续回落
+        // 空报告打断连续回落并重置 9s 门槛
+        assertFalse(c.update(10_000_000L, emptyList()).changed)
+        assertFalse(c.update(10_000_001L, clean).changed) // 重新开始 9s 计时
+        assertFalse(c.update(19_000_000L, clean).changed) // 仅过 8.999999s
+        assertEquals(180, c.delayMs)
+        assertTrue(c.update(19_000_001L, clean).changed)
+        assertEquals(160, c.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_resetClearsContinuingFall() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val clean = listOf(report(suggested = 150))
+        assertFalse(c.update(0L, clean).changed)
+        assertTrue(c.update(9_000_000L, clean).changed) // 180，进入连续回落
+        c.reset(initialDelayMs = 200)
+        assertEquals(200, c.delayMs)
+        assertEquals(1L, c.epoch)
+        // reset 后首降重新要求 9s，而不是沿用 3s 续降门槛
+        assertFalse(c.update(10_000_000L, clean).changed)
+        assertFalse(c.update(18_999_999L, clean).changed)
+        assertTrue(c.update(19_000_000L, clean).changed)
+        assertEquals(180, c.delayMs)
+    }
+
+    @Test
+    fun slowDecrease_fastRiseResetsContinuingFall() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val clean = listOf(report(suggested = 150))
+        assertFalse(c.update(0L, clean).changed)
+        assertTrue(c.update(9_000_000L, clean).changed) // 180，进入连续回落
+        // 快升打断连续回落
+        val rise = c.update(10_000_000L, listOf(report(suggested = 300)))
+        assertTrue(rise.changed)
+        assertEquals(220, c.delayMs) // min(300, 180+40)
+        // 快升后首降重新要求 9s（从 11s 起计时，到 20s），而不是 3s（14s）
+        assertFalse(c.update(11_000_000L, clean).changed)
+        assertFalse(c.update(14_000_000L, clean).changed)
+        assertEquals(220, c.delayMs)
+        assertTrue(c.update(20_000_000L, clean).changed)
+        assertEquals(200, c.delayMs)
     }
 
     @Test
