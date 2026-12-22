@@ -10,8 +10,12 @@ import java.net.InetSocketAddress
 /**
  * 接收端会话状态机（纯逻辑，无 Android 依赖）。
  *
- * - HELLO 握手（每 300ms 重试）→ HELLO_ACK 分配 peerId/会话/延迟 → PING/PONG 时钟同步 → 收 AUDIO；
- * - 每 1s 上报 STATS（窗口增量）与 PING；
+ * - HELLO 握手（每 300ms 重试）→ HELLO_ACK（v2 20B：协商帧时长/码率/传输策略与组播地址）
+ *   分配 peerId/会话/延迟 → PING/PONG 时钟同步 → 收 AUDIO；
+ * - 协议 v2 组播控制：ACK 按传输策略回调加入组播组；收到 MCAST_PROBE 单播回 MCAST_ACK（同 probeSeq 去重）；
+ *   收到 SET_TRANSPORT 按 epoch 切换传输模式并回调加入/离开组播组；重连/stop 离开组播组；
+ * - 帧时长支持 5ms/20ms：按帧时长配置抖动缓冲容量与序号跳变上限，并记录最近音频包 flags 供解码选择；
+ * - 每 1s 上报 STATS v2（窗口增量 + rttMs/multicastRxFrames）与 PING；
  * - 2.5s 无源包/无音频帧进入重连；新会话重置时钟/抖动缓冲/统计并递增 sessionGeneration；
  * - 仅接受来自源 IP 的包（忽略端口，兼容中继/多网卡），严格校验 sessionId/peerId/dstId。
  */
@@ -30,6 +34,8 @@ class ReceiverSession(
     private val preferredDelayMs: Int = 0,
     /** 抖动缓冲（默认容量覆盖最大延迟 3000ms，测试可注入自定义实例）。 */
     private val jitter: JitterBuffer = JitterBuffer(),
+    /** 组播控制回调（join=true 加入组播组 / false 离开，group=0/port=0 表示复位）；由 SyncEngine 注入操作 UdpPort。 */
+    private val onMulticastControl: (join: Boolean, groupId: Int, groupPort: Int) -> Unit = { _, _, _ -> },
 ) {
     /** 会话状态：连接中 → 已连接 → 重连中（重连成功后回到已连接）。 */
     enum class State(val displayName: String) {
@@ -59,6 +65,22 @@ class ReceiverSession(
         val isAdpcm: Boolean,
         val reconnectCount: Int,
         val sessionGeneration: Int,
+        /** 协商帧时长（毫秒，仅 5 或 20）。 */
+        val frameDurationMs: Int = DEFAULT_FRAME_DURATION_MS,
+        /** 协商码率（kbps）。 */
+        val bitrateKbps: Int = DEFAULT_BITRATE_KBPS,
+        /** 最近音频帧是否为 PCM 格式（由 ACK audioFormat 或 AUDIO flags 更新）。 */
+        val isPcm: Boolean = false,
+        /** 协商传输策略（自动/组播/单播）。 */
+        val transportPolicy: TransportPolicy = TransportPolicy.AUTO,
+        /** 当前生效的传输方式（单播/组播）。 */
+        val transportMode: TransportMode = TransportMode.UNICAST,
+        /** 协商的组播组地址（IPv4 主机序 int，0 表示未启用组播）。 */
+        val multicastGroup: Int = 0,
+        /** 协商的组播端口（0 表示未启用组播）。 */
+        val multicastPort: Int = 0,
+        /** 传输切换版本号（随 SET_TRANSPORT 递增，重连/stop 复位为 0）。 */
+        val transportEpoch: Long = 0L,
     )
 
     /** 待响应的 PING 记录：t1 用于匹配 PONG 回显，sentUs 用于超时清理。 */
@@ -79,6 +101,22 @@ class ReceiverSession(
     private var delayMs = INITIAL_DELAY_MS
     private var delayEpoch = 0L
     private var isAdpcm = false
+
+    /** 协商音频格式（[HelloAckPayload.FORMAT_OPUS]/[HelloAckPayload.FORMAT_ADPCM]/[HelloAckPayload.FORMAT_PCM]）。 */
+    private var audioFormat = HelloAckPayload.FORMAT_OPUS
+
+    /** 协商帧时长（毫秒，仅 5 或 20；ACK 非 5 一律按 20 处理）。 */
+    private var frameDurationMs = DEFAULT_FRAME_DURATION_MS
+    private var bitrateKbps = DEFAULT_BITRATE_KBPS
+    private var isPcm = false
+    private var transportPolicy = TransportPolicy.AUTO
+    private var transportMode = TransportMode.UNICAST
+    private var transportEpoch = 0L
+    private var multicastGroup = 0
+    private var multicastPort = 0
+
+    /** 最近一次已应答的组播探测序号（同序号重复探测不再应答；新会话/重连复位为 -1）。 */
+    private var lastProbeSeqAcked = -1L
 
     /** 最近一次收到源端合法包的时间（重连超时判定）。 */
     private var lastSourcePacketUs = 0L
@@ -123,7 +161,7 @@ class ReceiverSession(
         myPeerId = Protocol.INVALID_PEER_ID
         delayMs = INITIAL_DELAY_MS
         delayEpoch = 0L
-        isAdpcm = false
+        resetNegotiated()
         clockSync.reset()
         jitter.clear()
         jitter.resetStats()
@@ -181,6 +219,8 @@ class ReceiverSession(
             PacketType.AUDIO -> handleAudio(pkt, now)
             PacketType.PONG -> handlePong(pkt, now)
             PacketType.SET_DELAY -> handleSetDelay(pkt, now)
+            PacketType.MCAST_PROBE -> handleMcastProbe(pkt, now)
+            PacketType.SET_TRANSPORT -> handleSetTransport(pkt, now)
             else -> {
                 droppedPackets++
             }
@@ -242,6 +282,24 @@ class ReceiverSession(
             delayMs = INITIAL_DELAY_MS
             delayEpoch = 0L
             underrunSuppressUntilUs = Long.MIN_VALUE / 2
+            // 应用 HELLO_ACK v2 协商结果：音频格式/帧时长/码率/传输策略与组播信息
+            audioFormat = ack.audioFormat
+            frameDurationMs = if (ack.frameDurationMs == 5) 5 else 20
+            bitrateKbps = ack.bitrateKbps
+            isPcm = ack.audioFormat == HelloAckPayload.FORMAT_PCM
+            isAdpcm = false
+            transportPolicy = TransportPolicy.entries.getOrElse(ack.transportPolicy) { TransportPolicy.AUTO }
+            transportMode = if (ack.transportMode == TransportMode.MULTICAST.ordinal) {
+                TransportMode.MULTICAST
+            } else {
+                TransportMode.UNICAST
+            }
+            transportEpoch = 0L
+            lastProbeSeqAcked = -1L
+            multicastGroup = ack.multicastGroup
+            multicastPort = ack.multicastPort
+            // 按帧时长重配抖动缓冲容量与序号跳变上限（5ms→800/2000，20ms→220/500）
+            jitter.configure(maxFramesFor(frameDurationMs), maxSeqJumpFor(frameDurationMs))
             sessionGeneration++
             lastSourcePacketUs = now
             lastAudioFrameUs = now
@@ -251,6 +309,8 @@ class ReceiverSession(
             connectedAtUs = now
             applyDelay(now, ack.delayMs, ack.delayEpoch)
             sendPing(now)
+            // 按策略决定是否加入组播组：仅 UNICAST 策略不加入；AUTO/MULTICAST 加入以接收探测/组播音频
+            onMulticastControl(transportPolicy != TransportPolicy.UNICAST, multicastGroup, multicastPort)
         } else {
             lastSourcePacketUs = now
             applyDelay(now, ack.delayMs, ack.delayEpoch)
@@ -279,7 +339,11 @@ class ReceiverSession(
         if (!accepted) return
         lastSourcePacketUs = now
         lastAudioFrameUs = now
+        // 按 AUDIO flags 更新当前编解码格式（PCM 优先于 ADPCM，均无则 Opus）
+        isPcm = (pkt.flags and Protocol.FLAG_PCM) != 0
         isAdpcm = (pkt.flags and Protocol.FLAG_ADPCM) != 0
+        // 仅组播模式下被抖动缓冲接受的帧计入 STATS v2 的 multicastRxFrames
+        if (transportMode == TransportMode.MULTICAST) stats.onMulticastFrames(1)
         stats.onAudioSeq(pkt.seq)
         if (clockSync.isReady()) {
             val offset = clockSync.offsetUs()
@@ -327,6 +391,81 @@ class ReceiverSession(
         }
         lastSourcePacketUs = now
         applyDelay(now, d.delayMs, d.delayEpoch)
+    }
+
+    /**
+     * 处理 MCAST_PROBE（组播探测）：校验已连接且 sessionId 匹配后解码 4B probeSeq，
+     * 刷新源端活跃时间；同一 probeSeq 不重复应答；否则单播回复 MCAST_ACK 到源端地址。
+     */
+    private fun handleMcastProbe(pkt: Packet, now: Long) {
+        if (state != State.CONNECTED || pkt.sessionId != sessionId) {
+            droppedPackets++
+            return
+        }
+        val p = McastProbePayload.decode(pkt.payload, pkt.payload.size)
+        if (p == null) {
+            droppedPackets++
+            return
+        }
+        lastSourcePacketUs = now
+        if (p.probeSeq == lastProbeSeqAcked) return
+        lastProbeSeqAcked = p.probeSeq
+        val resp = Packet(
+            type = PacketType.MCAST_ACK,
+            sessionId = sessionId,
+            peerId = myPeerId,
+            dstId = Protocol.SOURCE_PEER_ID,
+            seq = p.probeSeq,
+            timestampUs = now,
+            payload = McastAckPayload.encode(McastAckPayload(p.probeSeq)),
+        ).encode()
+        send(resp, sourceAddr)
+    }
+
+    /**
+     * 处理 SET_TRANSPORT：仅接受 dstId==myPeerId 的 5B 指令；epoch 小于本地值视为过期忽略；
+     * 更新传输模式与 epoch 并刷新源端活跃时间，随后按模式回调加入/离开组播组（组播地址随协商结果传入）。
+     */
+    private fun handleSetTransport(pkt: Packet, now: Long) {
+        if (state != State.CONNECTED || pkt.dstId != myPeerId) {
+            droppedPackets++
+            return
+        }
+        val st = SetTransportPayload.decode(pkt.payload, pkt.payload.size)
+        if (st == null) {
+            droppedPackets++
+            return
+        }
+        if (st.epoch < transportEpoch) return
+        transportEpoch = st.epoch
+        transportMode = if (st.transportMode == TransportMode.MULTICAST.ordinal) {
+            TransportMode.MULTICAST
+        } else {
+            TransportMode.UNICAST
+        }
+        lastSourcePacketUs = now
+        onMulticastControl(transportMode == TransportMode.MULTICAST, multicastGroup, multicastPort)
+    }
+
+    /** 按帧时长（ms）计算抖动缓冲容量：max(220, ceil(4000ms / 帧时长))，5ms→800、20ms→220。 */
+    private fun maxFramesFor(ms: Int): Int = maxOf(220, kotlin.math.ceil(4000.0 / ms).toInt())
+
+    /** 按帧时长（ms）计算单次序号跳变上限：max(500, 10_000ms / 帧时长)，5ms→2000、20ms→500。 */
+    private fun maxSeqJumpFor(ms: Int): Long = maxOf(500L, 10_000L / ms)
+
+    /** 复位协议 v2 协商字段（音频格式/帧时长/码率/传输策略与组播信息/探测去重状态）。 */
+    private fun resetNegotiated() {
+        audioFormat = HelloAckPayload.FORMAT_OPUS
+        frameDurationMs = DEFAULT_FRAME_DURATION_MS
+        bitrateKbps = DEFAULT_BITRATE_KBPS
+        isPcm = false
+        isAdpcm = false
+        transportPolicy = TransportPolicy.AUTO
+        transportMode = TransportMode.UNICAST
+        transportEpoch = 0L
+        multicastGroup = 0
+        multicastPort = 0
+        lastProbeSeqAcked = -1L
     }
 
     /**
@@ -395,7 +534,7 @@ class ReceiverSession(
         myPeerId = Protocol.INVALID_PEER_ID
         delayMs = INITIAL_DELAY_MS
         delayEpoch = 0L
-        isAdpcm = false
+        resetNegotiated()
         clockSync.reset()
         jitter.clear()
         jitter.resetStats()
@@ -416,6 +555,8 @@ class ReceiverSession(
         connectedAtUs = 0L
         lastSinkLatencyUs = 0L
         reconnectCount++
+        // 重连视为离开当前会话：通知上层离开组播组并复位传输/协商字段
+        onMulticastControl(false, 0, 0)
         sendHello(nowUs)
     }
 
@@ -459,6 +600,8 @@ class ReceiverSession(
     private fun sendStats(nowUs: Long) {
         syncLateLocked()
         stats.setBufferedFrames(jitter.size())
+        // STATS v2：先记录最近 RTT（ms，u16 范围），再结算窗口以携带 rttMs 与 multicastRxFrames
+        stats.setRttMs((clockSync.rttUs() / 1000L).coerceIn(0L, 65535L).toInt())
         val w = stats.endWindow(delayMs)
         lastWindowMaxTransitMs = w.maxTransitMs
         lastWindowJitterMs = w.jitterMs
@@ -472,6 +615,8 @@ class ReceiverSession(
                 underruns = w.underruns,
                 bufferedFrames = w.bufferedFrames,
                 suggestedDelayMs = w.suggestedDelayMs,
+                rttMs = w.rttMs,
+                multicastRxFrames = w.multicastRxFrames,
             ),
         )
         val msg = Packet(
@@ -561,11 +706,25 @@ class ReceiverSession(
     @Synchronized
     fun delayMs(): Int = delayMs
 
-    /**
-     * 当前会话的帧时长（毫秒）。
-     * 目前固定返回 20ms（与既有 20ms 播放行为一致）；Task 10 将改为返回 HELLO_ACK 协商后的帧时长（5ms/20ms）。
-     */
-    fun frameDurationMs(): Int = 20
+    /** 当前会话协商的帧时长（毫秒，仅 5 或 20）。 */
+    @Synchronized
+    fun frameDurationMs(): Int = frameDurationMs
+
+    /** 当前会话协商的帧时长（微秒）。 */
+    @Synchronized
+    fun frameDurationUs(): Long = frameDurationMs * 1000L
+
+    /** 当前生效的音频传输方式（单播/组播）。 */
+    @Synchronized
+    fun transportMode(): TransportMode = transportMode
+
+    /** 当前编解码格式名称（PCM/ADPCM/Opus，按最近音频帧 flags，未收到帧时按 ACK 格式）。 */
+    @Synchronized
+    fun codecName(): String = when {
+        isPcm -> "PCM"
+        isAdpcm -> "ADPCM"
+        else -> "Opus"
+    }
 
     /** 记录一次欠载（D 刚抬升的抑制期内忽略）。 */
     @Synchronized
@@ -632,6 +791,14 @@ class ReceiverSession(
             isAdpcm = isAdpcm,
             reconnectCount = reconnectCount,
             sessionGeneration = sessionGeneration,
+            frameDurationMs = frameDurationMs,
+            bitrateKbps = bitrateKbps,
+            isPcm = isPcm,
+            transportPolicy = transportPolicy,
+            transportMode = transportMode,
+            multicastGroup = multicastGroup,
+            multicastPort = multicastPort,
+            transportEpoch = transportEpoch,
         )
     }
 
@@ -643,7 +810,7 @@ class ReceiverSession(
         myPeerId = Protocol.INVALID_PEER_ID
         delayMs = INITIAL_DELAY_MS
         delayEpoch = 0L
-        isAdpcm = false
+        resetNegotiated()
         clockSync.reset()
         jitter.clear()
         jitter.resetStats()
@@ -664,6 +831,8 @@ class ReceiverSession(
         lastStatsSentUs = 0L
         connectedAtUs = 0L
         lastSinkLatencyUs = 0L
+        // 停止会话：通知上层离开组播组（resetNegotiated 已在重置块中执行）
+        onMulticastControl(false, 0, 0)
     }
 
     companion object {
@@ -686,6 +855,10 @@ class ReceiverSession(
         const val PING_VALID_US = 5_000_000L
         private const val INITIAL_DELAY_MS = 160
         private const val MIN_DELAY_MS = 150
+        /** 未协商/复位时的默认帧时长（ms）。 */
+        private const val DEFAULT_FRAME_DURATION_MS = 20
+        /** 未协商/复位时的默认码率（kbps，与 AudioQuality.STANDARD 一致）。 */
+        private const val DEFAULT_BITRATE_KBPS = 256
 
         /** 会话延迟上限，与 AdaptiveDelayController.MAX_DELAY_MS 保持一致（协议 delayMs 为 u16）。 */
         private const val MAX_DELAY_MS = 3000
