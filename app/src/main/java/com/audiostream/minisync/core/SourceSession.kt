@@ -154,6 +154,14 @@ class SourceSession(
             assignedPeerId = slot.peerId,
             delayMs = controller.delayMs,
             delayEpoch = controller.epoch,
+            // v1.1 字段暂用默认音质/单播；组播与音质决策由后续任务接入
+            audioFormat = HelloAckPayload.FORMAT_OPUS,
+            frameDurationMs = 20,
+            bitrateKbps = 256,
+            transportPolicy = TransportPolicy.AUTO.ordinal,
+            transportMode = TransportMode.UNICAST.ordinal,
+            multicastGroup = 0,
+            multicastPort = 0,
         )
         val resp = Packet(
             type = PacketType.HELLO_ACK,

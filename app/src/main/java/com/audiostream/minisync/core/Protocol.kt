@@ -4,25 +4,30 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 新协议版本 1 常量。所有整数小端序。
+ * 新协议版本 2 常量。所有整数小端序。
  *
  * 固定包头 32 字节：
  *  0  4  magic=0x4D534E43 ("MSNC")
- *  4  1  version=1
+ *  4  1  version=2
  *  5  1  type
- *  6  2  flags（bit0=1 表示 AUDIO 为 ADPCM 帧）
+ *  6  2  flags（bit0=1 表示 AUDIO 为 ADPCM 帧；bit1=1 表示 AUDIO 为 PCM 帧）
  *  8  8  sessionId（源端每次会话随机非 0；HELLO/PROBE 为 0）
  * 16  2  peerId（源端固定 0；接收端 1..N；未分配 0xFFFF）
  * 18  2  dstId（目标 peerId；广播 0xFFFF）
  * 20  4  seq
  * 24  8  captureTsUs（AUDIO：源端采集时刻；控制包：发送时刻）
  * 32     payload
+ *
+ * v2 负载变化：
+ *  - HELLO_ACK 扩展为 20 字节（新增音质档位、传输策略/模式与组播地址）；
+ *  - STATS 扩展为 18 字节（原保留字段改为 rttMs 与 multicastRxFrames）；
+ *  - 新增 MCAST_PROBE/MCAST_ACK（各 4 字节）与 SET_TRANSPORT（5 字节）。
  */
 object Protocol {
     /** 固定魔数 "MSNC"，用于快速识别本协议包。 */
     const val MAGIC = 0x4D534E43
     /** 协议版本号；解码时版本不一致直接丢弃。 */
-    const val VERSION = 1
+    const val VERSION = 2
     /** 固定包头长度（字节），负载紧随其后。 */
     const val HEADER_SIZE = 32
     /** 单个 UDP 包允许的最大字节数，解码时超过即判为非法。 */
@@ -44,6 +49,8 @@ object Protocol {
 
     /** AUDIO 包头 flags bit0：负载为 ADPCM 帧。 */
     const val FLAG_ADPCM = 1
+    /** AUDIO 包头 flags bit1：负载为 PCM 帧。 */
+    const val FLAG_PCM = 2
 }
 
 /** 协议包类型及线上编码；各类型负载格式见对应 Payload 数据类。 */
@@ -65,7 +72,13 @@ enum class PacketType(val code: Int) {
     /** 源端发现广播/单播应答，携带音频端口与设备名。 */
     BEACON(8),
     /** 接收端发现探测，源端收到后单播回复 BEACON。 */
-    PROBE(9);
+    PROBE(9),
+    /** 接收端组播探测（携带探测序号，用于验证组播路径是否可用）。 */
+    MCAST_PROBE(10),
+    /** 源端对组播探测的应答（回显探测序号）。 */
+    MCAST_ACK(11),
+    /** 源端下发切换当前会话音频传输方式（单播/组播）及版本号。 */
+    SET_TRANSPORT(12);
 
     companion object {
         /** 未知 code 返回 null（调用方必须丢弃，不能默认 AUDIO）。 */
@@ -181,7 +194,11 @@ data class HelloPayload(
     }
 }
 
-/** HELLO_ACK 负载（8 字节）：assignedPeerId(u16) + delayMs(u16) + delayEpoch(u32)。 */
+/**
+ * HELLO_ACK 负载（20 字节）：
+ * assignedPeerId(u16) + delayMs(u16) + delayEpoch(u32) + audioFormat(u8) + frameDurationMs(u8) +
+ * bitrateKbps(u16) + transportPolicy(u8) + transportMode(u8) + multicastGroup(4B 网络序) + multicastPort(u16)。
+ */
 data class HelloAckPayload(
     /** 源端为接收端分配的 peerId。 */
     val assignedPeerId: Int,
@@ -189,28 +206,69 @@ data class HelloAckPayload(
     val delayMs: Int,
     /** 延迟版本号：每次延迟变化由源端严格递增，接收端只接受不比当前值旧的 epoch。 */
     val delayEpoch: Long,
+    /** 音频编码格式（[FORMAT_OPUS]/[FORMAT_ADPCM]/[FORMAT_PCM]）。 */
+    val audioFormat: Int,
+    /** 音频帧时长（毫秒）。 */
+    val frameDurationMs: Int,
+    /** 音频码率（kbps）。 */
+    val bitrateKbps: Int,
+    /** 传输策略（[TransportPolicy] ordinal：0=自动，1=组播，2=单播）。 */
+    val transportPolicy: Int,
+    /** 当前生效的传输方式（[TransportMode] ordinal：0=单播，1=组播）。 */
+    val transportMode: Int,
+    /** 组播组地址（IPv4 按主机序 int 表示，如 0xEFFF0A14）。 */
+    val multicastGroup: Int,
+    /** 组播端口（0 表示未启用组播）。 */
+    val multicastPort: Int,
 ) {
     companion object {
         /** 负载固定字节数。 */
-        const val SIZE = 8
+        const val SIZE = 20
 
-        /** 编码 HELLO_ACK 负载（小端序）。 */
+        /** 音频格式：Opus 编码帧。 */
+        const val FORMAT_OPUS = 0
+        /** 音频格式：ADPCM 兜底编码帧。 */
+        const val FORMAT_ADPCM = 1
+        /** 音频格式：原始 PCM 帧。 */
+        const val FORMAT_PCM = 2
+
+        /** 编码 HELLO_ACK 负载（小端序；组播地址按 IPv4 字节顺序写入）。 */
         fun encode(p: HelloAckPayload): ByteArray {
             val buf = ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
             buf.putShort(p.assignedPeerId.coerceIn(0, 0xFFFF).toShort())
             buf.putShort(p.delayMs.coerceIn(0, 0xFFFF).toShort())
             buf.putInt((p.delayEpoch and 0xFFFFFFFFL).toInt())
+            buf.put(p.audioFormat.toByte())
+            buf.put(p.frameDurationMs.toByte())
+            buf.putShort(p.bitrateKbps.coerceIn(0, 0xFFFF).toShort())
+            buf.put(p.transportPolicy.toByte())
+            buf.put(p.transportMode.toByte())
+            // IPv4 a.b.c.d 按字节顺序写入
+            buf.put(((p.multicastGroup ushr 24) and 0xFF).toByte())
+            buf.put(((p.multicastGroup ushr 16) and 0xFF).toByte())
+            buf.put(((p.multicastGroup ushr 8) and 0xFF).toByte())
+            buf.put((p.multicastGroup and 0xFF).toByte())
+            buf.putShort(p.multicastPort.coerceIn(0, 0xFFFF).toShort())
             return buf.array()
         }
 
-        /** 解码 HELLO_ACK 负载；长度必须精确等于 [SIZE]，否则返回 null。 */
+        /** 解码 HELLO_ACK 负载；长度必须精确等于 [SIZE] 且策略/模式取值合法，否则返回 null。 */
         fun decode(data: ByteArray, size: Int = data.size): HelloAckPayload? {
             if (size != SIZE || size > data.size) return null
             val buf = ByteBuffer.wrap(data, 0, size).order(ByteOrder.LITTLE_ENDIAN)
             val peerId = buf.short.toInt() and 0xFFFF
             val delayMs = buf.short.toInt() and 0xFFFF
             val epoch = buf.int.toLong() and 0xFFFFFFFFL
-            return HelloAckPayload(peerId, delayMs, epoch)
+            val format = buf.get().toInt() and 0xFF
+            val frameMs = buf.get().toInt() and 0xFF
+            val bitrate = buf.short.toInt() and 0xFFFF
+            val policy = buf.get().toInt() and 0xFF
+            val mode = buf.get().toInt() and 0xFF
+            val group = ((buf.get().toInt() and 0xFF) shl 24) or ((buf.get().toInt() and 0xFF) shl 16) or
+                ((buf.get().toInt() and 0xFF) shl 8) or (buf.get().toInt() and 0xFF)
+            val port = buf.short.toInt() and 0xFFFF
+            if (policy !in 0..2 || mode !in 0..1) return null
+            return HelloAckPayload(peerId, delayMs, epoch, format, frameMs, bitrate, policy, mode, group, port)
         }
     }
 }
@@ -257,7 +315,7 @@ data class PongPayload(
     }
 }
 
-/** STATS 负载（16 字节）：8 个 u16 字段。 */
+/** STATS 负载（18 字节）：9 个 u16 字段。 */
 data class StatsPayload(
     /** 统计周期内观测到的最大传输耗时（毫秒）。 */
     val maxTransitMs: Int,
@@ -273,14 +331,16 @@ data class StatsPayload(
     val bufferedFrames: Int,
     /** 接收端依据统计建议的延迟（毫秒），供源端自适应延迟控制器决策。 */
     val suggestedDelayMs: Int,
-    /** 预留字段，当前填 0。 */
-    val reserved: Int = 0,
+    /** 接收端测得的到源端往返时延（毫秒），未知/未启用时填 0。 */
+    val rttMs: Int = 0,
+    /** 统计周期内通过组播接收到的音频帧数，未启用组播时填 0。 */
+    val multicastRxFrames: Int = 0,
 ) {
     companion object {
         /** 负载固定字节数。 */
-        const val SIZE = 16
+        const val SIZE = 18
 
-        /** 编码 STATS 负载：8 个 u16 依次按小端序写入，越界值截断。 */
+        /** 编码 STATS 负载：9 个 u16 依次按小端序写入，越界值截断。 */
         fun encode(p: StatsPayload): ByteArray {
             val buf = ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
             buf.putShort(p.maxTransitMs.coerceIn(0, 0xFFFF).toShort())
@@ -290,17 +350,92 @@ data class StatsPayload(
             buf.putShort(p.underruns.coerceIn(0, 0xFFFF).toShort())
             buf.putShort(p.bufferedFrames.coerceIn(0, 0xFFFF).toShort())
             buf.putShort(p.suggestedDelayMs.coerceIn(0, 0xFFFF).toShort())
-            buf.putShort(p.reserved.coerceIn(0, 0xFFFF).toShort())
+            buf.putShort(p.rttMs.coerceIn(0, 0xFFFF).toShort())
+            buf.putShort(p.multicastRxFrames.coerceIn(0, 0xFFFF).toShort())
             return buf.array()
         }
 
-        /** 解码 STATS 负载；长度必须精确等于 [SIZE]，按写入顺序还原 8 个无符号 u16。 */
+        /** 解码 STATS 负载；长度必须精确等于 [SIZE]，按写入顺序还原 9 个无符号 u16。 */
         fun decode(data: ByteArray, size: Int = data.size): StatsPayload? {
             if (size != SIZE || size > data.size) return null
             val buf = ByteBuffer.wrap(data, 0, size).order(ByteOrder.LITTLE_ENDIAN)
             // 局部辅助函数：读取有符号 short 并按无符号 u16 还原
             fun u16(): Int = buf.short.toInt() and 0xFFFF
-            return StatsPayload(u16(), u16(), u16(), u16(), u16(), u16(), u16(), u16())
+            return StatsPayload(u16(), u16(), u16(), u16(), u16(), u16(), u16(), u16(), u16())
+        }
+    }
+}
+
+/** MCAST_PROBE 负载（4 字节）：probeSeq(u32)。 */
+data class McastProbePayload(
+    /** 组播探测序号，源端在 MCAST_ACK 中原样回显。 */
+    val probeSeq: Long,
+) {
+    companion object {
+        /** 负载固定字节数。 */
+        const val SIZE = 4
+
+        /** 编码 MCAST_PROBE 负载：probeSeq 截断为 u32 小端序。 */
+        fun encode(p: McastProbePayload): ByteArray =
+            ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN).putInt((p.probeSeq and 0xFFFFFFFFL).toInt()).array()
+
+        /** 解码 MCAST_PROBE 负载；长度必须精确等于 [SIZE]，否则返回 null。 */
+        fun decode(data: ByteArray, size: Int = data.size): McastProbePayload? {
+            if (size != SIZE || size > data.size) return null
+            val buf = ByteBuffer.wrap(data, 0, size).order(ByteOrder.LITTLE_ENDIAN)
+            return McastProbePayload(buf.int.toLong() and 0xFFFFFFFFL)
+        }
+    }
+}
+
+/** MCAST_ACK 负载（4 字节）：probeSeq(u32)，回显对应 MCAST_PROBE 的序号。 */
+data class McastAckPayload(
+    /** 回显的组播探测序号。 */
+    val probeSeq: Long,
+) {
+    companion object {
+        /** 负载固定字节数。 */
+        const val SIZE = 4
+
+        /** 编码 MCAST_ACK 负载：probeSeq 截断为 u32 小端序。 */
+        fun encode(p: McastAckPayload): ByteArray =
+            ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN).putInt((p.probeSeq and 0xFFFFFFFFL).toInt()).array()
+
+        /** 解码 MCAST_ACK 负载；长度必须精确等于 [SIZE]，否则返回 null。 */
+        fun decode(data: ByteArray, size: Int = data.size): McastAckPayload? {
+            if (size != SIZE || size > data.size) return null
+            val buf = ByteBuffer.wrap(data, 0, size).order(ByteOrder.LITTLE_ENDIAN)
+            return McastAckPayload(buf.int.toLong() and 0xFFFFFFFFL)
+        }
+    }
+}
+
+/** SET_TRANSPORT 负载（5 字节）：transportMode(u8) + epoch(u32)。 */
+data class SetTransportPayload(
+    /** 目标传输方式（[TransportMode] ordinal：0=单播，1=组播）。 */
+    val transportMode: Int,
+    /** 传输切换版本号，接收端据此忽略过期指令。 */
+    val epoch: Long,
+) {
+    companion object {
+        /** 负载固定字节数。 */
+        const val SIZE = 5
+
+        /** 编码 SET_TRANSPORT 负载（小端序）；transportMode 钳位到 0..1。 */
+        fun encode(p: SetTransportPayload): ByteArray {
+            val buf = ByteBuffer.allocate(SIZE).order(ByteOrder.LITTLE_ENDIAN)
+            buf.put(p.transportMode.coerceIn(0, 1).toByte())
+            buf.putInt((p.epoch and 0xFFFFFFFFL).toInt())
+            return buf.array()
+        }
+
+        /** 解码 SET_TRANSPORT 负载；长度必须精确等于 [SIZE] 且 mode 合法，否则返回 null。 */
+        fun decode(data: ByteArray, size: Int = data.size): SetTransportPayload? {
+            if (size != SIZE || size > data.size) return null
+            val buf = ByteBuffer.wrap(data, 0, size).order(ByteOrder.LITTLE_ENDIAN)
+            val mode = buf.get().toInt() and 0xFF
+            if (mode !in 0..1) return null
+            return SetTransportPayload(mode, buf.int.toLong() and 0xFFFFFFFFL)
         }
     }
 }

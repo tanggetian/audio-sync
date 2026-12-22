@@ -2,12 +2,17 @@ package com.audiostream.minisync
 
 import com.audiostream.minisync.core.HelloAckPayload
 import com.audiostream.minisync.core.HelloPayload
+import com.audiostream.minisync.core.McastAckPayload
+import com.audiostream.minisync.core.McastProbePayload
 import com.audiostream.minisync.core.Packet
 import com.audiostream.minisync.core.PacketType
 import com.audiostream.minisync.core.PongPayload
 import com.audiostream.minisync.core.Protocol
 import com.audiostream.minisync.core.SetDelayPayload
+import com.audiostream.minisync.core.SetTransportPayload
 import com.audiostream.minisync.core.StatsPayload
+import com.audiostream.minisync.core.TransportMode
+import com.audiostream.minisync.core.TransportPolicy
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -67,7 +72,7 @@ class ProtocolTest {
         assertEquals(0x4E.toByte(), b[1])
         assertEquals(0x53.toByte(), b[2])
         assertEquals(0x4D.toByte(), b[3])
-        assertEquals(1, b[4].toInt())
+        assertEquals(2, b[4].toInt())
         assertEquals(1, b[5].toInt())
         assertEquals(1, b[6].toInt())
         assertEquals(0, b[7].toInt())
@@ -114,12 +119,12 @@ class ProtocolTest {
 
         val badMagic = valid.copyOf().also { it[0] = 0 }
         assertNull(Packet.decode(badMagic))
-        val badVersion = valid.copyOf().also { it[4] = 2 }
+        val badVersion = valid.copyOf().also { it[4] = 1 }
         assertNull(Packet.decode(badVersion))
         val badType0 = valid.copyOf().also { it[5] = 0 }
         assertNull(Packet.decode(badType0))
-        val badType10 = valid.copyOf().also { it[5] = 10 }
-        assertNull(Packet.decode(badType10))
+        val badType13 = valid.copyOf().also { it[5] = 13 }
+        assertNull(Packet.decode(badType13))
         val zeroType = valid.copyOf().also { it[5] = 255.toByte() }
         assertNull(Packet.decode(zeroType))
         val tooBig = ByteArray(Protocol.MAX_PACKET_BYTES + 1)
@@ -156,8 +161,8 @@ class ProtocolTest {
             if (len >= 8 && rnd.nextInt(4) == 0) {
                 // 构造部分合法头，测试各字段极端值
                 data[0] = 0x43; data[1] = 0x4E; data[2] = 0x53; data[3] = 0x4D
-                data[4] = 1
-                data[5] = (1 + rnd.nextInt(9)).toByte()
+                data[4] = 2
+                data[5] = (1 + rnd.nextInt(12)).toByte()
             }
             val p = Packet.decode(data)
             if (p != null) {
@@ -195,14 +200,32 @@ class ProtocolTest {
 
     @Test
     fun fixedPayloads_roundTripAndRejectWrongSizes() {
-        val ack = HelloAckPayload(3, 200, 0xFFFFFFFEL)
+        val ack = HelloAckPayload(
+            assignedPeerId = 3,
+            delayMs = 200,
+            delayEpoch = 0xFFFFFFFEL,
+            audioFormat = HelloAckPayload.FORMAT_OPUS,
+            frameDurationMs = 20,
+            bitrateKbps = 256,
+            transportPolicy = TransportPolicy.AUTO.ordinal,
+            transportMode = TransportMode.UNICAST.ordinal,
+            multicastGroup = 0xEFFF0A14.toInt(),
+            multicastPort = 57421,
+        )
         val rawAck = HelloAckPayload.encode(ack)
-        assertEquals(8, rawAck.size)
+        assertEquals(20, rawAck.size)
         val dAck = HelloAckPayload.decode(rawAck)!!
         assertEquals(3, dAck.assignedPeerId)
         assertEquals(200, dAck.delayMs)
         assertEquals(0xFFFFFFFEL, dAck.delayEpoch)
-        assertNull(HelloAckPayload.decode(rawAck, 7))
+        assertEquals(HelloAckPayload.FORMAT_OPUS, dAck.audioFormat)
+        assertEquals(20, dAck.frameDurationMs)
+        assertEquals(256, dAck.bitrateKbps)
+        assertEquals(TransportPolicy.AUTO.ordinal, dAck.transportPolicy)
+        assertEquals(TransportMode.UNICAST.ordinal, dAck.transportMode)
+        assertEquals(0xEFFF0A14.toInt(), dAck.multicastGroup)
+        assertEquals(57421, dAck.multicastPort)
+        assertNull(HelloAckPayload.decode(rawAck, 19))
         assertNull(HelloAckPayload.decode(rawAck + byteArrayOf(0)))
 
         val pong = PongPayload(111, 222, 333, 500, 42)
@@ -217,9 +240,9 @@ class ProtocolTest {
         assertNull(PongPayload.decode(rawPong, 29))
         assertNull(PongPayload.decode(rawPong, 31))
 
-        val stats = StatsPayload(65535, 1234, 5, 6, 7, 40, 480, 0)
+        val stats = StatsPayload(65535, 1234, 5, 6, 7, 40, 480, 42, 51)
         val rawStats = StatsPayload.encode(stats)
-        assertEquals(16, rawStats.size)
+        assertEquals(18, rawStats.size)
         val dStats = StatsPayload.decode(rawStats)!!
         assertEquals(65535, dStats.maxTransitMs)
         assertEquals(1234, dStats.jitterMs)
@@ -228,9 +251,15 @@ class ProtocolTest {
         assertEquals(7, dStats.underruns)
         assertEquals(40, dStats.bufferedFrames)
         assertEquals(480, dStats.suggestedDelayMs)
-        assertEquals(0, dStats.reserved)
-        assertNull(StatsPayload.decode(rawStats, 15))
-        assertNull(StatsPayload.decode(ByteArray(17) { 1 }))
+        assertEquals(42, dStats.rttMs)
+        assertEquals(51, dStats.multicastRxFrames)
+        assertNull(StatsPayload.decode(rawStats, 17))
+        assertNull(StatsPayload.decode(ByteArray(19) { 1 }))
+
+        // 旧 7 参数调用应继续编译，新字段走默认值 0
+        val legacyStats = StatsPayload.decode(StatsPayload.encode(StatsPayload(1, 2, 3, 4, 5, 6, 7)))!!
+        assertEquals(0, legacyStats.rttMs)
+        assertEquals(0, legacyStats.multicastRxFrames)
 
         val clampStats = StatsPayload.decode(StatsPayload.encode(StatsPayload(-5, -1, 70000, 0, 0, 0, 0)))!!
         assertEquals(0, clampStats.maxTransitMs)
@@ -258,7 +287,47 @@ class ProtocolTest {
         assertEquals(7, PacketType.SET_DELAY.code)
         assertEquals(8, PacketType.BEACON.code)
         assertEquals(9, PacketType.PROBE.code)
+        assertEquals(10, PacketType.MCAST_PROBE.code)
+        assertEquals(11, PacketType.MCAST_ACK.code)
+        assertEquals(12, PacketType.SET_TRANSPORT.code)
         assertNull(PacketType.fromCode(0))
-        assertNull(PacketType.fromCode(10))
+        assertNull(PacketType.fromCode(13))
+    }
+
+    @Test
+    fun protocolV2_headerAndNewTypes_roundTrip() {
+        assertEquals(2, Protocol.VERSION)
+        val p = Packet(type = PacketType.MCAST_PROBE, flags = 0, sessionId = 9L, peerId = 0, dstId = Protocol.BROADCAST_ID, seq = 7L, timestampUs = 1000L, payload = McastProbePayload.encode(McastProbePayload(7L)))
+        val d = Packet.decode(p.encode())!!
+        assertEquals(PacketType.MCAST_PROBE, d.type)
+        assertEquals(McastProbePayload.SIZE, d.payload.size)
+        assertEquals(7L, McastProbePayload.decode(d.payload, d.payload.size)!!.probeSeq)
+        assertEquals(PacketType.fromCode(11), PacketType.MCAST_ACK)
+        assertEquals(PacketType.fromCode(12), PacketType.SET_TRANSPORT)
+    }
+
+    @Test
+    fun protocolV2_helloAck20B_stats18B_andNewPayloads() {
+        val ack = HelloAckPayload(
+            assignedPeerId = 3, delayMs = 200, delayEpoch = 5L,
+            audioFormat = HelloAckPayload.FORMAT_PCM, frameDurationMs = 5, bitrateKbps = 1536,
+            transportPolicy = TransportPolicy.AUTO.ordinal, transportMode = TransportMode.MULTICAST.ordinal,
+            multicastGroup = 0xEFFF0A14.toInt(), multicastPort = 57421,
+        )
+        val ackBytes = HelloAckPayload.encode(ack)
+        assertEquals(20, ackBytes.size)
+        assertEquals(ack, HelloAckPayload.decode(ackBytes, ackBytes.size))
+        assertNull(HelloAckPayload.decode(ackBytes, ackBytes.size - 1))
+
+        val stats = StatsPayload(120, 10, 1, 2, 0, 5, 300, rttMs = 42, multicastRxFrames = 50)
+        val sb = StatsPayload.encode(stats)
+        assertEquals(18, sb.size)
+        assertEquals(stats, StatsPayload.decode(sb, sb.size))
+
+        val tr = SetTransportPayload(TransportMode.UNICAST.ordinal, 7L)
+        val tb = SetTransportPayload.encode(tr)
+        assertEquals(5, tb.size)
+        assertEquals(tr, SetTransportPayload.decode(tb, tb.size))
+        assertEquals(9L, McastAckPayload.decode(McastAckPayload.encode(McastAckPayload(9L)), 4)!!.probeSeq)
     }
 }

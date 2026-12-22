@@ -7,6 +7,8 @@ import com.audiostream.minisync.core.Protocol
 import com.audiostream.minisync.core.PongPayload
 import com.audiostream.minisync.core.ReceiverSession
 import com.audiostream.minisync.core.SetDelayPayload
+import com.audiostream.minisync.core.TransportMode
+import com.audiostream.minisync.core.TransportPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,7 +39,13 @@ class ReceiverSessionTest {
                 peerId = Protocol.SOURCE_PEER_ID,
                 dstId = peerId,
                 timestampUs = now,
-                payload = HelloAckPayload.encode(HelloAckPayload(peerId, 160, 1L)),
+                payload = HelloAckPayload.encode(
+                    HelloAckPayload(
+                        peerId, 160, 1L,
+                        HelloAckPayload.FORMAT_OPUS, 20, 256,
+                        TransportPolicy.AUTO.ordinal, TransportMode.UNICAST.ordinal, 0, 0,
+                    ),
+                ),
             ).encode()
             session.onPacket(ack, ack.size, sourceAddr())
         }
