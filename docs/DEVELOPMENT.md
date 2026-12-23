@@ -49,7 +49,7 @@
 ./gradlew --no-daemon :app:testDebugUnitTest
 ```
 
-共 19 个测试类、175 项纯 JVM 单元测试（无需设备或模拟器），覆盖协议 v2、音质档位、组播探测/回退（MulticastLoopbackTest）、PCM 5ms 与全编码统一丢包隐蔽、抖动缓冲序号排序、两段式慢降等。若工程路径包含非 ASCII 字符（如中文目录）导致个别环境 Gradle test worker 报 `ClassNotFoundException`，可将工程放到纯 ASCII 路径后运行，或先执行 `:app:compileDebugUnitTestKotlin` 再用 JUnitCore 直接运行已编译的测试类。
+共 19 个测试类、178 项纯 JVM 单元测试（无需设备或模拟器），覆盖协议 v2、音质档位、组播探测/回退与持续丢包回退（MulticastLoopbackTest、SourceSessionTest）、PCM 5ms 均匀发送与全编码统一丢包隐蔽、抖动缓冲序号排序、两段式慢降等。若工程路径包含非 ASCII 字符（如中文目录）导致个别环境 Gradle test worker 报 `ClassNotFoundException`，可将工程放到纯 ASCII 路径后运行，或先执行 `:app:compileDebugUnitTestKotlin` 再用 JUnitCore 直接运行已编译的测试类。
 
 ## 签名
 

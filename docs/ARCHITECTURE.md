@@ -56,7 +56,7 @@
 - **校验**：长度不足/超限（MAX_PACKET_BYTES=1500）、magic/version 不匹配、sessionId/peerId/dstId 不匹配一律丢弃并计数；所有变长负载与固定负载严格校验精确长度，所有长度字段做上界与溢出检查。接收端按源 IP 过滤（忽略端口，兼容中继/多网卡），严格校验 sessionId / peerId / dstId，并且只对抖动缓冲接受的帧更新活跃时间与统计。源端按槽位源 IP 校验 PING/STATS/MCAST_ACK，活跃槽位不允许其他 IP 以相同 deviceId 的 HELLO 顶替（超时后允许新 IP 重新加入）。
 - 连接数量：不设固定上限（`SourceSession` 动态槽位表；peerId 1..65534 动态分配，3.5s 超时回收；协议 peerId 空间耗尽时拒绝新 HELLO）。
 - 延迟字段 `delayMs` 为 u16，协议支持 150..3000ms。
-- 源端槽位 3.5s 未收到 PING/STATS/MCAST_ACK 判定接收端离线并从扇出移除；接收端 2.5s 无源包进入重连。
+- 源端槽位 3.5s 未收到 PING/STATS/MCAST_ACK 判定接收端离线并从扇出移除；接收端 2.5s 无源包进入重连。单播模式下 2.5s 无音频帧也会触发重连；组播策略（AUTO/手动组播）下缺音频由源端判定并回退单播，接收端不按音频超时重连（控制面超时仍重连），避免反复重握手重置回退计数。
 - 重连：接收端每 300ms 重发 HELLO；HELLO_ACK 建立新会话（递增 `sessionGeneration`、重置时钟/缓冲/统计，按协商值重配帧时长相关参数并清理组播探测去重状态）；时钟未就绪时每 50ms 补发 PING，已连接 5s 时钟仍未就绪则自动重连；重连/停止时离开组播组。
 
 ## 组播传输（协议 v2）
@@ -72,16 +72,17 @@
 ### 源端传输状态机（`SourceSession`）
 
 - **策略**（会话级不可变）：
-  - `MULTICAST`（强制组播）：初始即 `transportMode = MULTICAST`，不发探测、不回退；
+  - `MULTICAST`（手动组播）：初始即 `transportMode = MULTICAST`，不发探测；与 AUTO 相同，在宽限期后连续两个 STATS 窗口零接收或持续明显丢包时回退单播（回退后不再切回）；
   - `UNICAST`（强制单播）：初始即 `UNICAST`，不探测、HELLO_ACK 中组地址/端口填 0，忽略 MCAST_ACK 的模式切换；
   - `AUTO`（自动，默认）：初始单播，按以下流程探测、切换与回退。
 - **AUTO 首次探测**：首个接收端 HELLO 后进入探测阶段（`probing=true`，记录 `probeStartedUs`，清空各槽位确认/零窗口状态）；探测中若有新设备 HELLO 加入，重置 `probeStartedUs` 重新计时。探测阶段每 100ms 组播发送 `MCAST_PROBE`（`probeSeq` 与包头 seq 同步递增）：
   - 全部活跃槽位都通过 MCAST_ACK 确认后，立即切到 `MULTICAST`：`transportEpoch++`，逐个单播 `SET_TRANSPORT(MULTICAST, epoch)`，并开始 1s 周期探测；
   - 距 `probeStartedUs` 达 **800ms** 仍未全部确认 → 判定组播不可用：固定单播（`transportResolvedUnicast=true`），`transportEpoch++`，逐个单播 `SET_TRANSPORT(UNICAST, epoch)`；**本会话不再探测**。
 - **AUTO 组播阶段**：每 1s 组播发送一次 `MCAST_PROBE`（用于让新加入的接收端确认组播可达）；接收端同一 `probeSeq` 只回一次 MCAST_ACK。新接收端 HELLO / 重新握手时重置该槽位的 `joinedAtUs`、`mcastConfirmed` 与零接收窗口计数。
-- **AUTO 组播异常回退**：处理 STATS 时，若当前处于组播模式且距该接收端加入已超过 **1.5s 宽限期**（`MCAST_GRACE_US`）：
-  - `multicastRxFrames > 0` → 标记该槽位确认并清零零窗口计数；
-  - `multicastRxFrames == 0` → 零窗口计数 +1；任一新接收端连续 **2 个 STATS 窗口**（约 2 秒）为 0 → 回退单播：`transportMode = UNICAST`、`transportFallback = true`、`transportEpoch++`，逐个单播 `SET_TRANSPORT(UNICAST, epoch)`；**本会话不再切回组播**（`transportFallback` 同会话保持 true）。
+- **组播异常回退（AUTO 与手动 MULTICAST）**：处理 STATS 时，若当前处于组播模式且距该接收端加入已超过 **1.5s 宽限期**（`MCAST_GRACE_US`）：
+  - `multicastRxFrames > 0` → 标记该槽位确认并清零零窗口计数；本窗口 `lossFrames ≥ 3`（`MCAST_LOSS_FALLBACK_FRAMES`）则丢包窗口计数 +1，否则清零；
+  - `multicastRxFrames == 0` → 丢包窗口计数清零、零窗口计数 +1；
+  - 任一接收端连续 **2 个 STATS 窗口**（`MCAST_FALLBACK_WINDOWS`）零接收或持续明显丢包（≥3 帧/窗口）→ 回退单播：`transportMode = UNICAST`、`transportFallback = true`、`transportEpoch++`，逐个单播 `SET_TRANSPORT(UNICAST, epoch)`；**本会话不再切回组播**（`transportFallback` 同会话保持 true）。
 - 切换/回退后旧 epoch 的 SET_TRANSPORT 被接收端忽略；控制面/探测包丢失由 1s 周期探测和持续 STATS 兜底，HELLO_ACK 始终携带当前 `transportMode`，新加入接收端可直接按当前模式工作。
 - 发送端界面「传输方式」：强制单播→「单播」；组播生效→「组播 组地址:端口」；自动模式尚未切入组播→「单播（自动探测中）」；组播异常回退→「单播（自动回退）」。
 
@@ -94,11 +95,11 @@
   - `LOW` 省流：Opus 128kbps，20ms。
 - **采集时间戳**：`SystemAudioCapture` 读满整帧后使用样本时钟单调时间戳（首帧对齐墙钟，之后严格每帧 +20ms；与墙钟偏差超过 200ms 才重新对齐），避免采集线程读抖动造成相邻 20ms 帧时间戳重叠/回退；PCM 子帧在其基础上 `+i×5ms`，时间戳严格单调递增。
 - **发送端编码**：
-  - 采集队列容量：PCM 5ms 档 80 子帧（约 400ms，编码循环 1ms 喂入），其他档 16 帧（编码循环 2ms）；队满丢最旧并计 `captureDropped`；
+  - 采集队列容量：PCM 5ms 档 80 子帧（约 400ms，编码循环 1ms 喂入），其他档 16 帧（编码循环 2ms）；队满丢最旧并计 `captureDropped`；PCM 子帧按 5ms 间隔均匀喂入编码器（队列积压 ≥12 子帧约 60ms 时短暂追赶至 ≤4 帧后恢复节流），避免每 20ms 突发 4 个组播包；
   - 无损档创建 `RawPcmCodec`（不压缩、不缓存跨帧状态，输出队列上限 8 帧，丢弃计 `outputBacklogDropped`）；`SourcePipeline` 负责把每个 20ms 采集帧（3840B）拆成最多 4 个 960B 子帧，逐个 feed 并打时间戳 `captureTsUs + i * 5ms`，不足 960B 的残片不产出；
   - 其余档创建 `OpusEncoder`（期望帧长固定 20ms），码率尝试顺序 `requested → 256k（仅当低于请求时）→ 96k`：384k→[384,256,96]、256k→[256,96]、128k→[128,96]；每个候选先尝试高质量 VBR（complexity=10）配置，失败再尝试基础配置；全部候选失败则 `SourcePipeline` 释放并回退 `AdpcmAudioCodec`（384kbps）；
   - 运行中编码器异常释放重建一次，再失败切 ADPCM；界面显示的编码名/码率/帧时长取实际生效值（回退后显示实际码率，如 256/96/ADPCM 384）。
-- **发送队列**：扇出队列容量 64 帧，满丢最旧并计 `droppedFrames`；无活跃接收端时所有模式丢弃音频帧；单播时源端按 `activeTargets` 逐目标单播，组播模式只发一份；AUDIO 包 flags 按编码器实际类型标记（PCM→bit1，ADPCM→bit0，Opus→0）。
+- **发送队列**：扇出队列容量 64 帧，满丢最旧并计 `droppedFrames`；UDP socket 收发缓冲 256KB 以吸收 5ms 档高包率与接收调度抖动；无活跃接收端时所有模式丢弃音频帧；单播时源端按 `activeTargets` 逐目标单播，组播模式只发一份；AUDIO 包 flags 按编码器实际类型标记（PCM→bit1，ADPCM→bit0，Opus→0）。
 - **接收端时钟同步**：NTP 公式 `offset = ((t2 − t1) + (t3 − t4)) / 2`，仅接受 RTT ≤ 1000ms 样本（常态上限 200ms；启动阶段连续 2 次因 RTT 超限被拒且尚未就绪时放宽到 1000ms 完成粗同步），最近 7 个样本取中位数并一阶平滑，2 个有效样本即可调度，>150ms 异常跳变丢弃；有效样本会打断连续超限计数。
 - **抖动缓冲**：容量与序号跳变上限按协商帧时长配置（`JitterBuffer.configure`，新会话时清空缓冲并重置序号高水位）：
   - `maxFrames = max(220, ceil(4000ms / 帧时长))`：20ms 档 220 帧（≈4.4s，覆盖 3000ms 最大延迟与抖动余量），5ms 档 800 帧（≈4s）；
@@ -156,17 +157,18 @@
 - 自动发现依赖 UDP 广播；被阻断时可在发送端查看「本机 IP」，接收端手动输入 `IP`（默认 57421）或 `IP:端口`。
 - 组播依赖路由器/AP 的组播（IGMP）支持；不支持、开启 AP 隔离/组播过滤或 IGMP Snooping 异常时，自动模式会回退单播，也可手动选择单播。
 - 无损档约 1.54Mbps/接收端；多设备或无损档建议 5GHz Wi-Fi。
+- 部分手机系统锁屏后会进入 Wi-Fi 挂起并停收组播（同 socket 单播仍可达）；此时组播回退单播约有 2–3 秒切换间隙，或直接使用单播模式。
 - 明文 UDP，无加密/鉴权，仅限可信局域网使用。
 
 ## 真机验收清单
 
 - 发送端 + 1 接收端：接管后两端同时出声，听感无明显回声/错位；音量加/减（前台与后台音乐 App 前台）只改变音量、不退出接管；停止会话恢复媒体音量。
 - 音质档位：分别验证无损（PCM 5ms，约 1.54Mbps）、高 384k、标准 256k、省流 128k 的听感、界面「编码/码率」与实际带宽；验证 Opus 不支持时自动降级（384→256→96→ADPCM）界面显示实际值。
-- 组播：确认路由器/AP 支持组播时自动模式切入「组播 239.255.x.y:57421」、接收端正常播放且发送端只发一份；人为关闭/过滤组播确认首次探测超时固定单播与组播中途回退「单播（自动回退）」均出声正常且同会话不再切回；验证手动「组播」「单播」模式。
+- 组播：确认路由器/AP 支持组播时自动模式切入「组播 239.255.x.y:57421」、接收端正常播放且发送端只发一份；人为关闭/过滤组播确认首次探测超时固定单播与组播中途零接收/持续丢包回退「单播（自动回退）」均出声正常且同会话不再切回；验证手动「组播」在零接收/明显丢包/锁屏停收组播时自动回退单播，手动「单播」始终单播。
 - 1 源 + 2/3 接收端：多端同步，稳态调度偏差 ≤ 20ms（UI 指标）；再逐步增加连接数（如 8–16 台）观察是否出现卡顿、延迟抬升或丢帧；接收端列表的 RTT/丢帧/迟到/缓冲/组播状态与实际一致。
 - 弱网/抖动：人为制造 Wi-Fi 干扰或距离，观察 D 自动抬升与回落（首步 9s、之后每 3s −20ms），音频不中断或快速恢复；高抖动下确认 D 可超过 500ms 直至 3000ms 上限，且源端本机接管仍正常出声。
 - PCM 丢包隐蔽：无损档人为丢包，确认短时丢包有衰减过渡、无严重爆音，长丢包后能恢复同步。
-- 稳定性：连续播放 30 分钟无崩溃、无持续卡顿；锁屏/切后台正常；接收端断 Wi-Fi 后 3 秒内重连并重新加入组播组；源端重启后接收端自动恢复；停止/重开多次不泄漏不静音残留。
+- 稳定性：连续播放 30 分钟无崩溃、无持续卡顿；锁屏/切后台正常（单播持续播放；组播锁屏停收时自动回退单播）；接收端断 Wi-Fi 后 3 秒内重连并重新加入组播组；源端重启后接收端自动恢复；停止/重开多次不泄漏不静音残留。
 
 ## 非目标与参考
 
