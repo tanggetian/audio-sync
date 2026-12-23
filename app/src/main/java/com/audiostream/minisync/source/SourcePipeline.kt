@@ -7,14 +7,15 @@ import com.audiostream.minisync.codec.OpusEncoder
 import com.audiostream.minisync.codec.RawPcmCodec
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.core.AudioQuality
+import com.audiostream.minisync.core.MonotonicClock
 import com.audiostream.minisync.core.Protocol
 import com.audiostream.minisync.core.SourceSession
 import com.audiostream.minisync.transport.UdpPort
 
 /**
- * 源端音频管线：采集帧 → 有界队列(16) → 编码线程(2ms 循环) → EncoderPump → AUDIO 包 fanout。
+ * 源端音频管线：采集帧 → 有界队列(16/无损 80 子帧) → 编码线程(1/2ms 循环) → EncoderPump → AUDIO 包 fanout。
  *
- * - 音质档位由 quality 指定：无损档使用 RawPcmCodec（5ms/960B 子帧，采集帧拆 4 帧），
+ * - 音质档位由 quality 指定：无损档使用 RawPcmCodec（5ms/960B 子帧，采集帧拆 4 帧，按 5ms 均匀喂入），
  *   其余档位优先 Opus（20ms 帧，码率取档位 opusBitrateBps），初始化失败自动回退 ADPCM；
  * - 输入槽不可用时保留当前帧重试，绝不丢帧；
  * - 运行中编码器 broken 时释放重建一次，再失败切 ADPCM（PCM 直通不会 broken）；
@@ -37,6 +38,10 @@ class SourcePipeline(
     private val maxCaptureQueue = if (quality.isPcm) PCM_CAPTURE_QUEUE else MAX_CAPTURE_QUEUE
     // 编码线程当前处理的帧：输入槽不可用时保留重试，不丢帧
     private var currentFrame: CapturedFrame? = null
+    // 最近一次向编码器喂入 PCM 子帧的时刻（us）；Long.MIN_VALUE 表示尚未喂入，用于 5ms 均匀节流
+    private var lastPcmFeedUs: Long = Long.MIN_VALUE
+    // 是否处于 PCM 积压追赶状态：队列超过高水位时加速排空，降到低水位后恢复均匀节流
+    private var pcmCatchUp = false
 
     // 当前音频编码器（Opus 优先，失败/异常回退 ADPCM）；编码线程创建与替换，stop() 释放
     private var encoder: AudioCodec? = null
@@ -99,6 +104,8 @@ class SourcePipeline(
             encodedFrames = 0L
             encodedDropped = 0L
             captureDropped = 0L
+            lastPcmFeedUs = Long.MIN_VALUE
+            pcmCatchUp = false
             fallbackCount = 0L
             codecRebuilds = 0L
             encoder = createInitialEncoder()
@@ -218,15 +225,43 @@ class SourcePipeline(
         }
     }
 
-    /** 单步编码：检查编码器健康、取当前帧喂入 EncoderPump 并排空输出；输入槽不可用时保留当前帧重试。 */
+    /**
+     * 单步编码：检查编码器健康、取当前帧喂入 EncoderPump 并排空输出；输入槽不可用时保留当前帧重试。
+     * 无损档按 5ms 间隔从采集队列逐个取子帧，避免每个 20ms 采集帧把 4 个子帧一次性突发发送；
+     * 采集队列积压超过高水位时短暂加速排空，回到低水位后恢复均匀节流。
+     */
     private fun encodeStep() {
         var enc = encoder ?: return
         if (enc.isBroken) {
             handleBroken(enc)
             return
         }
-        synchronized(lock) {
-            if (currentFrame == null) currentFrame = captureQueue.removeFirstOrNull()
+        if (quality.isPcm) {
+            val nowUs = MonotonicClock.nowUs()
+            synchronized(lock) {
+                if (currentFrame == null) {
+                    val backlog = captureQueue.size
+                    if (backlog >= PCM_PACING_CATCHUP_QUEUE) pcmCatchUp = true
+                    val allowed = if (pcmCatchUp) {
+                        // 积压已达到追赶低水位后退出追赶，从当前时刻重新按 5ms 节流
+                        if (backlog <= PCM_PACING_RESUME_QUEUE) pcmCatchUp = false
+                        backlog > 0
+                    } else {
+                        backlog > 0 && (
+                            lastPcmFeedUs == Long.MIN_VALUE ||
+                                nowUs - lastPcmFeedUs >= PCM_SUBFRAME_US
+                            )
+                    }
+                    if (allowed) {
+                        currentFrame = captureQueue.removeFirstOrNull()
+                        if (currentFrame != null) lastPcmFeedUs = nowUs
+                    }
+                }
+            }
+        } else {
+            synchronized(lock) {
+                if (currentFrame == null) currentFrame = captureQueue.removeFirstOrNull()
+            }
         }
         val frame = currentFrame
         if (frame != null) {
@@ -329,6 +364,8 @@ class SourcePipeline(
         synchronized(lock) {
             captureQueue.clear()
             currentFrame = null
+            lastPcmFeedUs = Long.MIN_VALUE
+            pcmCatchUp = false
         }
         try {
             encoder?.release()
@@ -349,6 +386,9 @@ class SourcePipeline(
         private const val ADPCM_BITRATE_KBPS = 384
         // PCM 子帧时间戳步进（us）：一个 20ms 采集帧拆为 4 个 5ms 子帧
         private const val PCM_SUBFRAME_US = 5_000L
+        // PCM 均匀发送：采集队列积压达到 12 帧（约 60ms）时进入追赶，降到 4 帧（约 20ms）后恢复 5ms 节流
+        private const val PCM_PACING_CATCHUP_QUEUE = 12
+        private const val PCM_PACING_RESUME_QUEUE = 4
         // 默认音频格式：固定采样率、立体声、帧长与 Opus 目标码率（与协议一致）
         val DEFAULT_FORMAT = AudioCodec.Format(
             sampleRate = 48_000,

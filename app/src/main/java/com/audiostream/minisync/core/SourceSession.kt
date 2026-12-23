@@ -16,8 +16,9 @@ import java.security.SecureRandom
  *   MCAST_ACK 确认则切组播并单播 SET_TRANSPORT(MULTICAST, epoch++)；800ms 未全部确认则固定单播，本会话不再探测；
  *   探测期间若全部接收端已超时移除则放弃本轮探测但不固定单播，后续新 HELLO 仍可重新探测）；
  *   组播下仅在存在活跃接收端时每 1s 周期探测（全部接收端移除后停止探测，新 HELLO 加入后恢复），
- *   新加入接收端有 1.5s 宽限期，宽限期后连续两个 STATS 窗口 multicastRxFrames==0 则回退
- *   单播并置 transportFallback=true（本会话不再切回）；MANUAL_MULTICAST 直接组播不探测不回退；
+ *   新加入接收端有 1.5s 宽限期，宽限期后连续两个 STATS 窗口 multicastRxFrames==0 或连续两个窗口
+ *   丢帧数达到阈值（组播高丢包会令无损 PCM 出现杂音/卡顿）则回退单播并置 transportFallback=true
+ *   （本会话不再切回，AUTO 与手动组播均生效）；MANUAL_MULTICAST 初始直接组播、不探测；
  *   MANUAL_UNICAST 始终单播、不探测、不回退。
  */
 class SourceSession(
@@ -111,6 +112,8 @@ class SourceSession(
         var mcastConfirmed: Boolean = false,
         /** 组播模式下连续 multicastRxFrames==0 的 STATS 窗口计数。 */
         var zeroMcastWindows: Int = 0,
+        /** 组播模式下连续丢帧达到阈值的 STATS 窗口计数。 */
+        var lossyMcastWindows: Int = 0,
     )
 
     /** 带接收时间的自适应延迟报告。 */
@@ -231,6 +234,7 @@ class SourceSession(
             slot.joinedAtUs = now
             slot.mcastConfirmed = false
             slot.zeroMcastWindows = 0
+            slot.lossyMcastWindows = 0
         } else {
             val peerId = allocatePeerId() ?: run {
                 rejectedPackets++
@@ -360,18 +364,23 @@ class SourceSession(
             ),
         )
         if (transportMode == TransportMode.MULTICAST) {
+            val pastGrace = now - slot.joinedAtUs >= MCAST_GRACE_US
             if (stats.multicastRxFrames > 0) {
                 // 组播模式下有接收帧即可确认可达（手动组播也刷新“组播已确认”展示）
                 slot.zeroMcastWindows = 0
                 slot.mcastConfirmed = true
-            } else if (policy == TransportPolicy.AUTO &&
-                now - slot.joinedAtUs >= MCAST_GRACE_US
-            ) {
-                // AUTO 组播可达性判定：宽限期内不计零窗口，连续两个零接收窗口触发回退单播
-                slot.zeroMcastWindows++
-                if (slot.zeroMcastWindows >= 2) {
-                    fallbackToUnicast(now)
+                // 持续明显丢包同样影响听感（尤其无损 PCM）：连续窗口达到阈值后回退单播
+                if (pastGrace && stats.lossFrames >= MCAST_LOSS_FALLBACK_FRAMES) {
+                    slot.lossyMcastWindows++
+                    if (slot.lossyMcastWindows >= MCAST_FALLBACK_WINDOWS) fallbackToUnicast(now)
+                } else {
+                    slot.lossyMcastWindows = 0
                 }
+            } else if (pastGrace) {
+                // 宽限期后连续零接收窗口触发回退单播（AUTO 与手动组播均适用）
+                slot.lossyMcastWindows = 0
+                slot.zeroMcastWindows++
+                if (slot.zeroMcastWindows >= MCAST_FALLBACK_WINDOWS) fallbackToUnicast(now)
             }
         }
     }
@@ -417,6 +426,7 @@ class SourceSession(
         slots.forEach {
             it.mcastConfirmed = false
             it.zeroMcastWindows = 0
+            it.lossyMcastWindows = 0
         }
     }
 
@@ -540,7 +550,7 @@ class SourceSession(
             }
         }
 
-        // 传输模式状态机：仅 AUTO 需要探测/切换/回退；MANUAL_MULTICAST 与 MANUAL_UNICAST 保持固定模式
+        // 传输模式状态机：仅 AUTO 在 onTick 中探测/切入组播；组播异常回退在 handleStats 中触发（AUTO 与手动组播均适用）
         if (policy == TransportPolicy.AUTO) {
             val active = slots.filter { nowUs - it.lastSeenUs <= PEER_TIMEOUT_US }
             if (probing) {
@@ -610,7 +620,7 @@ class SourceSession(
     /** 当前传输策略（构造后不可变）。 */
     fun transportPolicy(): TransportPolicy = policy
 
-    /** 是否因组播异常回退为单播（仅 AUTO 组播下连续零接收窗口时置 true）。 */
+    /** 是否因组播异常回退为单播（AUTO 与手动组播下连续零接收或持续丢包时置 true）。 */
     fun transportFallback(): Boolean = transportFallback
 
     /** 会话派生的组播组地址（IPv4 主机序 int，如 239.255.1.100 = 0xEFFF0164）。 */
@@ -709,6 +719,12 @@ class SourceSession(
 
         /** 组播模式下新加入接收端的宽限期（1.5s）；宽限期内 multicastRxFrames==0 不计入失败窗口。 */
         const val MCAST_GRACE_US = 1_500_000L
+
+        /** 组播持续丢包回退阈值：单 STATS 窗口丢帧达到 3 帧视为明显丢包（与延迟抬升阈值一致）。 */
+        const val MCAST_LOSS_FALLBACK_FRAMES = 3
+
+        /** 组播异常回退所需的连续窗口数（零接收与持续丢包均按此计数）。 */
+        const val MCAST_FALLBACK_WINDOWS = 2
 
         private val rng = SecureRandom()
 

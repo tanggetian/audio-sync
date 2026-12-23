@@ -156,6 +156,25 @@ class AudioQualityTest {
     }
 
     @Test
+    fun pcmPipeline_pacesSubframesEvenlyInsteadOfBursting() {
+        PipelineRig(AudioQuality.LOSSLESS).use { rig ->
+            val frame = ByteArray(3840)
+            rig.pipeline.onCapturedFrame(frame, frame.size, 5_000_000L)
+            // 记录 4 个子帧到达接收端的时刻：按 5ms 节流应跨约 15ms，不能在同一轮突发到达
+            val times = LongArray(4)
+            val buf = ByteArray(Protocol.MAX_PACKET_BYTES)
+            repeat(4) { i ->
+                val dp = DatagramPacket(buf, buf.size)
+                rig.receiver.receive(dp)
+                times[i] = System.nanoTime()
+            }
+            val spanMs = (times[3] - times[0]) / 1_000_000L
+            assertTrue("PCM 子帧应均匀发送（首尾跨度应 >= 10ms），实际 ${spanMs}ms", spanMs >= 10L)
+            rig.awaitEncodedFrames(4L)
+        }
+    }
+
+    @Test
     fun pcmPipeline_emitsOnlyFull960BChunks() {
         PipelineRig(AudioQuality.LOSSLESS).use { rig ->
             val p = rig.pipeline

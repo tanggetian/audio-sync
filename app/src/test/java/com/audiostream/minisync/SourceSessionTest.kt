@@ -256,95 +256,139 @@ class SourceSessionTest {
     }
 
     @Test
-    fun manualUnicast_noProbes_andManualMulticast_noFallback() {
+    fun manualUnicast_noProbes_andStaysUnicastOnZeroStats() {
         // 强制单播：ACK 组播字段填 0；onTick 不发探测；STATS rx=0 不回退
-        run {
-            var mcCount = 0
-            val out = ArrayList<Pair<Packet, InetSocketAddress>>()
-            var t = 1_000_000_000L
-            val s = SourceSession(
-                sessionId = 99L, deviceName = "src", clock = { t },
-                send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
-                transportPolicy = TransportPolicy.UNICAST,
-                sendMulticast = { mcCount++ },
-            )
-            assertEquals(TransportMode.UNICAST, s.transportMode())
-            val addr = InetSocketAddress("10.0.0.1", 50000)
-            val h = helloBytes()
-            s.onPacket(h, h.size, addr)
-            val ack = HelloAckPayload.decode(out.last { it.first.type == PacketType.HELLO_ACK }.first.payload)!!
-            assertEquals(TransportPolicy.UNICAST.ordinal, ack.transportPolicy)
-            assertEquals(TransportMode.UNICAST.ordinal, ack.transportMode)
-            assertEquals(0, ack.multicastGroup)
-            assertEquals(0, ack.multicastPort)
-            out.clear()
-            repeat(100) {
-                t += 20_000L
-                s.onTick(t)
-            }
-            assertEquals(0, mcCount)
-            assertTrue(
-                "强制单播不应发探测或切换指令",
-                out.none { it.first.type == PacketType.MCAST_PROBE || it.first.type == PacketType.SET_TRANSPORT },
-            )
-            // 3 个 STATS 窗口 rx=0（已超过宽限期）也不应回退
-            repeat(3) {
-                t += 1_000_000L
-                val st = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 0)
-                s.onPacket(st, st.size, addr)
-                s.onTick(t)
-            }
-            assertEquals(TransportMode.UNICAST, s.transportMode())
-            assertFalse(s.transportFallback())
-            assertEquals(0L, s.snapshot().transportEpoch)
+        var mcCount = 0
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            transportPolicy = TransportPolicy.UNICAST,
+            sendMulticast = { mcCount++ },
+        )
+        assertEquals(TransportMode.UNICAST, s.transportMode())
+        val addr = InetSocketAddress("10.0.0.1", 50000)
+        val h = helloBytes()
+        s.onPacket(h, h.size, addr)
+        val ack = HelloAckPayload.decode(out.last { it.first.type == PacketType.HELLO_ACK }.first.payload)!!
+        assertEquals(TransportPolicy.UNICAST.ordinal, ack.transportPolicy)
+        assertEquals(TransportMode.UNICAST.ordinal, ack.transportMode)
+        assertEquals(0, ack.multicastGroup)
+        assertEquals(0, ack.multicastPort)
+        out.clear()
+        repeat(100) {
+            t += 20_000L
+            s.onTick(t)
         }
-        // 强制组播：初始 MULTICAST；ACK transportMode=1 且带组播地址；不发探测；rx=0 连续窗口不回退
-        run {
-            var mcCount = 0
-            val out = ArrayList<Pair<Packet, InetSocketAddress>>()
-            var t = 1_000_000_000L
-            val s = SourceSession(
-                sessionId = 99L, deviceName = "src", clock = { t },
-                send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
-                transportPolicy = TransportPolicy.MULTICAST,
-                sendMulticast = { mcCount++ },
-            )
-            assertEquals(TransportMode.MULTICAST, s.transportMode())
-            val addr = InetSocketAddress("10.0.0.1", 50000)
-            val h = helloBytes()
-            s.onPacket(h, h.size, addr)
-            val ack = HelloAckPayload.decode(out.last { it.first.type == PacketType.HELLO_ACK }.first.payload)!!
-            assertEquals(TransportPolicy.MULTICAST.ordinal, ack.transportPolicy)
-            assertEquals(TransportMode.MULTICAST.ordinal, ack.transportMode)
-            assertEquals(s.multicastGroupId(), ack.multicastGroup)
-            assertEquals(Protocol.AUDIO_PORT, ack.multicastPort)
-            out.clear()
-            repeat(150) {
-                t += 20_000L
-                s.onTick(t)
-            }
-            assertEquals(0, mcCount)
-            assertTrue(
-                "强制组播不应发探测或切换指令",
-                out.none { it.first.type == PacketType.MCAST_PROBE || it.first.type == PacketType.SET_TRANSPORT },
-            )
-            repeat(3) {
-                t += 1_000_000L
-                val st = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 0)
-                s.onPacket(st, st.size, addr)
-                s.onTick(t)
-            }
-            assertEquals(TransportMode.MULTICAST, s.transportMode())
-            assertFalse(s.transportFallback())
-            assertEquals(0L, s.snapshot().transportEpoch)
-            // 手动组播收到组播帧时刷新“组播已确认”展示，但仍不切换模式/epoch
+        assertEquals(0, mcCount)
+        assertTrue(
+            "强制单播不应发探测或切换指令",
+            out.none { it.first.type == PacketType.MCAST_PROBE || it.first.type == PacketType.SET_TRANSPORT },
+        )
+        // 3 个 STATS 窗口 rx=0（已超过宽限期）也不应回退
+        repeat(3) {
             t += 1_000_000L
-            val stRx = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 5)
-            s.onPacket(stRx, stRx.size, addr)
-            assertTrue(s.snapshot().peers.single().mcastConfirmed)
-            assertEquals(TransportMode.MULTICAST, s.transportMode())
-            assertEquals(0L, s.snapshot().transportEpoch)
+            val st = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 0)
+            s.onPacket(st, st.size, addr)
+            s.onTick(t)
         }
+        assertEquals(TransportMode.UNICAST, s.transportMode())
+        assertFalse(s.transportFallback())
+        assertEquals(0L, s.snapshot().transportEpoch)
+    }
+
+    @Test
+    fun manualMulticast_zeroReception_fallsBackAfterTwoWindows() {
+        // 强制组播：初始 MULTICAST；ACK 带组播地址；不发探测；宽限期后连续两个零接收窗口回退单播
+        var mcCount = 0
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            transportPolicy = TransportPolicy.MULTICAST,
+            sendMulticast = { mcCount++ },
+        )
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        val addr = InetSocketAddress("10.0.0.1", 50000)
+        val h = helloBytes()
+        s.onPacket(h, h.size, addr)
+        val ack = HelloAckPayload.decode(out.last { it.first.type == PacketType.HELLO_ACK }.first.payload)!!
+        assertEquals(TransportPolicy.MULTICAST.ordinal, ack.transportPolicy)
+        assertEquals(TransportMode.MULTICAST.ordinal, ack.transportMode)
+        assertEquals(s.multicastGroupId(), ack.multicastGroup)
+        assertEquals(Protocol.AUDIO_PORT, ack.multicastPort)
+        out.clear()
+        repeat(150) {
+            t += 20_000L
+            s.onTick(t)
+        }
+        assertEquals(0, mcCount)
+        assertTrue(
+            "强制组播不应发探测，回退前不应下发切换指令",
+            out.none { it.first.type == PacketType.MCAST_PROBE || it.first.type == PacketType.SET_TRANSPORT },
+        )
+        // 宽限期后第一个零接收窗口：仍保持组播
+        t += 1_000_000L
+        val z1 = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 0)
+        s.onPacket(z1, z1.size, addr)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        // 第二个连续零接收窗口：回退单播、epoch+1 并逐个单播 SET_TRANSPORT(UNICAST)
+        t += 1_000_000L
+        val z2 = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 0)
+        s.onPacket(z2, z2.size, addr)
+        assertEquals(TransportMode.UNICAST, s.transportMode())
+        assertTrue(s.transportFallback())
+        assertEquals(1L, s.snapshot().transportEpoch)
+        val fb = out.last { it.first.type == PacketType.SET_TRANSPORT }.first
+        val fbPayload = SetTransportPayload.decode(fb.payload, fb.payload.size)!!
+        assertEquals(TransportMode.UNICAST.ordinal, fbPayload.transportMode)
+        assertEquals(1L, fbPayload.epoch)
+    }
+
+    @Test
+    fun multicast_lossyReception_fallsBackAfterTwoConsecutiveWindows() {
+        // 手动组播收到组播帧即刷新“组播已确认”；持续明显丢包（连续两个窗口 >=3 帧）回退单播，
+        // 中间出现孤立少量丢包则清零连续计数，避免偶发丢包误回退。
+        val mc = ArrayList<Packet>()
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            transportPolicy = TransportPolicy.MULTICAST,
+            sendMulticast = { bytes -> Packet.decode(bytes, 0, bytes.size)?.let { mc.add(it) } },
+        )
+        val addr = InetSocketAddress("10.0.0.1", 50000)
+        val h = helloBytes()
+        s.onPacket(h, h.size, addr)
+        val ack = HelloAckPayload.decode(out.last { it.first.type == PacketType.HELLO_ACK }.first.payload)!!
+        t += SourceSession.MCAST_GRACE_US + 100_000L
+        out.clear()
+
+        // 首个丢包窗口：1 窗口不立即回退，且 rx>0 刷新组播确认
+        val lossy1 = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 200, lossFrames = 3)
+        s.onPacket(lossy1, lossy1.size, addr)
+        assertTrue(s.snapshot().peers.single().mcastConfirmed)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        // 孤立少量丢包（<3 帧）重置连续计数，随后再次出现明显丢包也只从 1 重新计数
+        t += 1_000_000L
+        val isolated = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 200, lossFrames = 1)
+        s.onPacket(isolated, isolated.size, addr)
+        t += 1_000_000L
+        val l1 = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 200, lossFrames = 4)
+        s.onPacket(l1, l1.size, addr)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        // 第二个连续明显丢包窗口：回退单播并下发 SET_TRANSPORT(UNICAST)
+        t += 1_000_000L
+        val l2 = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 200, lossFrames = 5)
+        s.onPacket(l2, l2.size, addr)
+        assertEquals(TransportMode.UNICAST, s.transportMode())
+        assertTrue(s.transportFallback())
+        assertEquals(1L, s.snapshot().transportEpoch)
+        val fb = out.last { it.first.type == PacketType.SET_TRANSPORT }.first
+        assertEquals(TransportMode.UNICAST.ordinal, SetTransportPayload.decode(fb.payload, fb.payload.size)!!.transportMode)
     }
 
     @Test

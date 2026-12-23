@@ -436,8 +436,8 @@ class UdpPort(private val bindPort: Int) {
         const val DISCOVERY_PORT = 57430
         /** 单个 UDP 数据报的最大字节数（收发缓冲按此尺寸分配）。 */
         const val MAX_DATAGRAM = 2048
-        /** socket 收发缓冲区大小（字节），为单数据报上限留足余量。 */
-        private const val BUFFER_SIZE = 64 * 1024
+        /** socket 收发缓冲区大小（字节）：无损 5ms 档约 200 包/秒，放大缓冲吸收调度与接收抖动。 */
+        private const val BUFFER_SIZE = 256 * 1024
         /** fanout 队列容量（帧）；满时丢最旧帧并计入 droppedFrames。 */
         private const val FANOUT_QUEUE_CAPACITY = 64
 

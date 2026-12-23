@@ -237,20 +237,22 @@ class ReceiverSessionTest {
 
     @Test
     fun multicast_noAudio_doesNotReconnectOnAudioTimeout() {
-        val rig = Rig()
-        rig.connect(policy = TransportPolicy.AUTO, mode = TransportMode.MULTICAST)
-        // 4 秒内仅维持控制面（每秒回一次 PONG），不投递任何 AUDIO 帧。
-        // 组播缺失音频应由源端按 STATS multicastRxFrames 判定并回退单播；
-        // 接收端若按 2.5s 音频超时重连，会反复重置源端宽限期/零窗口计数，导致 AUTO 永远无法回退。
-        repeat(40) { i ->
-            rig.now += 100_000L
-            rig.session.onTick(rig.now)
-            if (i % 10 == 9) rig.replyLatestPingAtNow()
+        // AUTO 与手动组播都应由源端按 STATS multicastRxFrames/丢包判定并回退单播；
+        // 接收端若按 2.5s 音频超时重连，会反复重置源端宽限期/零窗口计数，导致回退永远无法触发。
+        for (policy in listOf(TransportPolicy.AUTO, TransportPolicy.MULTICAST)) {
+            val rig = Rig()
+            rig.connect(policy = policy, mode = TransportMode.MULTICAST)
+            // 4 秒内仅维持控制面（每秒回一次 PONG），不投递任何 AUDIO 帧。
+            repeat(40) { i ->
+                rig.now += 100_000L
+                rig.session.onTick(rig.now)
+                if (i % 10 == 9) rig.replyLatestPingAtNow()
+            }
+            val snap = rig.session.snapshot()
+            assertEquals("policy=$policy 应保持已连接", ReceiverSession.State.CONNECTED, snap.state)
+            assertEquals("policy=$policy 不应因缺音频重连", 0, snap.reconnectCount)
+            assertEquals(TransportMode.MULTICAST, snap.transportMode)
         }
-        val snap = rig.session.snapshot()
-        assertEquals(ReceiverSession.State.CONNECTED, snap.state)
-        assertEquals(0, snap.reconnectCount)
-        assertEquals(TransportMode.MULTICAST, snap.transportMode)
     }
 
     @Test
