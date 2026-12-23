@@ -7,8 +7,9 @@ import com.audiostream.minisync.core.SequenceGapDetector
  *
  * suggestedDelayMs = clamp(maxTransitMs + 90, MIN_DELAY_MS, MAX_DELAY_MS)
  *   若窗口 lateFrames>0 或 underruns>0 → max(suggested, 当前D + 40)
- *   否则若窗口 lossFrames>0 → max(suggested, 当前D + 20)
+ *   否则若窗口 lossFrames >= LOSS_RISE_THRESHOLD_FRAMES（连续/成批丢包）→ max(suggested, 当前D + 20)
  *   最终 clamp 到 150..3000（与 AdaptiveDelayController 的上下限保持一致）。
+ * 说明：孤立少量丢包（如组播正常零星丢帧）不能靠增大缓冲挽回，不应抬 D 导致延迟失控。
  */
 class ReceiverStats(
     /** 建议延迟下限（ms），默认与 AdaptiveDelayController.MIN_DELAY_MS 一致。 */
@@ -119,7 +120,7 @@ class ReceiverStats(
         var suggested = (maxTransit + 90).coerceIn(minDelayMs, maxDelayMs)
         if (winLate > 0 || winUnderruns > 0) {
             suggested = maxOf(suggested, currentDelayMs + 40)
-        } else if (winLoss > 0) {
+        } else if (winLoss >= AdaptiveDelayController.LOSS_RISE_THRESHOLD_FRAMES) {
             suggested = maxOf(suggested, currentDelayMs + 20)
         }
         suggested = suggested.coerceIn(minDelayMs, maxDelayMs)

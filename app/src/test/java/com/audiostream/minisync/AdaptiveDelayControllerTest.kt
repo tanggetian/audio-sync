@@ -142,6 +142,18 @@ class AdaptiveDelayControllerTest {
     }
 
     @Test
+    fun isolatedLoss_doesNotRaiseOrBlockSlowFall() {
+        val c = AdaptiveDelayController(initialDelayMs = 200)
+        val r = listOf(report(suggested = 150, loss = 1))
+        // 孤立 1 帧丢包不抬 D，也不重置稳定计时
+        assertFalse(c.update(0L, r).changed)
+        assertFalse(c.update(5_000_000L, r).changed)
+        val d = c.update(9_000_000L, r)
+        assertTrue("孤立少量丢包不应阻断 9s 慢降", d.changed)
+        assertEquals(180, c.delayMs)
+    }
+
+    @Test
     fun worstReceiverAggregation() {
         val c = AdaptiveDelayController()
         val d = c.update(

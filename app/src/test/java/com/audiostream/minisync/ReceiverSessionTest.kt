@@ -121,6 +121,21 @@ class ReceiverSessionTest {
             deliver(pong)
         }
 
+        /** 用当前最新 PING 立即回显 PONG（保持控制面存活并推进时钟同步），不修改 now。 */
+        fun replyLatestPingAtNow() {
+            val ping = sent.last { it.type == PacketType.PING }
+            val t1 = ping.timestampUs
+            val pong = Packet(
+                type = PacketType.PONG,
+                sessionId = 42L,
+                peerId = Protocol.SOURCE_PEER_ID,
+                dstId = 1,
+                timestampUs = now,
+                payload = PongPayload.encode(PongPayload(t1, t1, now, 160, 1L)),
+            ).encode()
+            deliver(pong)
+        }
+
         fun sendSetDelay(delayMs: Int, epoch: Long, dstId: Int = 1) {
             val pkt = Packet(
                 type = PacketType.SET_DELAY,
@@ -218,6 +233,38 @@ class ReceiverSessionTest {
         assertFalse(snap.clockReady)
         assertEquals(ReceiverSession.State.RECONNECTING, snap.state)
         assertEquals(1, snap.reconnectCount)
+    }
+
+    @Test
+    fun multicast_noAudio_doesNotReconnectOnAudioTimeout() {
+        val rig = Rig()
+        rig.connect(policy = TransportPolicy.AUTO, mode = TransportMode.MULTICAST)
+        // 4 秒内仅维持控制面（每秒回一次 PONG），不投递任何 AUDIO 帧。
+        // 组播缺失音频应由源端按 STATS multicastRxFrames 判定并回退单播；
+        // 接收端若按 2.5s 音频超时重连，会反复重置源端宽限期/零窗口计数，导致 AUTO 永远无法回退。
+        repeat(40) { i ->
+            rig.now += 100_000L
+            rig.session.onTick(rig.now)
+            if (i % 10 == 9) rig.replyLatestPingAtNow()
+        }
+        val snap = rig.session.snapshot()
+        assertEquals(ReceiverSession.State.CONNECTED, snap.state)
+        assertEquals(0, snap.reconnectCount)
+        assertEquals(TransportMode.MULTICAST, snap.transportMode)
+    }
+
+    @Test
+    fun unicast_noAudio_stillReconnectsAfterAudioTimeout() {
+        val rig = Rig()
+        rig.connect(policy = TransportPolicy.AUTO, mode = TransportMode.UNICAST)
+        repeat(30) { i ->
+            rig.now += 100_000L
+            rig.session.onTick(rig.now)
+            if (i % 10 == 9) rig.replyLatestPingAtNow()
+        }
+        val snap = rig.session.snapshot()
+        assertEquals(ReceiverSession.State.RECONNECTING, snap.state)
+        assertTrue(snap.reconnectCount >= 1)
     }
 
     @Test

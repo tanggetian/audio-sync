@@ -12,8 +12,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 低延迟 AudioTrack 播放：
- * - 小缓冲 max(frameBytes*2, minBuf) + PERFORMANCE_MODE_LOW_LATENCY；
- * - 有界队列 4 帧，满时丢最旧并计数；
+ * - 低延迟 AudioTrack；缓冲取 max(frameBytes*2, minBuf)，5ms 档按 8 帧（约 40ms）留出调度余量；
+ * - 有界队列 4 帧（5ms 档 8 帧），满时丢最旧并计数；
  * - 播放线程按需取帧，用有状态 StreamResampler 做 ±0.1% 变速；
  * - 队列空时不写静音（静音补帧由上层调度器负责）。
  */
@@ -43,8 +43,8 @@ class AudioPlayer(
     /** 待播放帧及其变速倍率（rate>1 输出更多样本，相当于放慢播放）。 */
     private class PendingFrame(val pcm: ByteArray, val rate: Float)
 
-    // 有界帧队列（容量 4 帧）：调度线程提交、播放线程消费；队满时在 submit 中丢最旧帧
-    private val frameQueue = java.util.concurrent.LinkedBlockingQueue<PendingFrame>(4)
+    // 有界帧队列（20ms 档 4 帧，5ms 档 8 帧）：调度线程提交、播放线程消费；队满时在 submit 中丢最旧帧
+    private val frameQueue = java.util.concurrent.LinkedBlockingQueue<PendingFrame>(if (frameDurationMs <= 5) 8 else 4)
 
     /** 以低延迟模式创建并初始化 AudioTrack（请求缓冲取两帧与系统最小缓冲的较大者）；成功返回 true。 */
     fun init(): Boolean {
@@ -69,8 +69,9 @@ class AudioPlayer(
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .build()
 
-            // 请求两帧缓冲且不低于系统最小缓冲，兼顾低延迟与连续写入
-            val bufSize = maxOf(frameBytes * 2, minBuf)
+            // 请求缓冲不低于系统最小缓冲：20ms 档按两帧，5ms 档按 8 帧（约 40ms）增加调度抖动余量
+            val targetBufferFrames = if (frameDurationMs <= 5) 8 else 2
+            val bufSize = maxOf(frameBytes * targetBufferFrames, minBuf)
             val t = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
                 .setAudioFormat(format)

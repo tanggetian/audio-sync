@@ -31,8 +31,10 @@ class SourcePipeline(
 
     // 保护采集队列与 currentFrame 槽位的互斥锁：采集线程写入，编码线程读取
     private val lock = Any()
-    // 采集线程投递的有界帧队列（容量 MAX_CAPTURE_QUEUE），满时丢最旧并计入 captureDropped
+    // 采集线程投递的有界帧队列（容量按编码格式：PCM 子帧 80 帧、其余 16 帧），满时丢最旧并计入 captureDropped
     private val captureQueue = ArrayDeque<CapturedFrame>()
+    // 采集队列容量：PCM 5ms 子帧 200 帧/秒且调度抖动更敏感，放大到 80 帧（约 400ms 余量）；其他档 16 帧
+    private val maxCaptureQueue = if (quality.isPcm) PCM_CAPTURE_QUEUE else MAX_CAPTURE_QUEUE
     // 编码线程当前处理的帧：输入槽不可用时保留重试，不丢帧
     private var currentFrame: CapturedFrame? = null
 
@@ -177,7 +179,7 @@ class SourcePipeline(
             synchronized(lock) {
                 if (!running) return
                 for (i in 0 until count) {
-                    if (captureQueue.size >= MAX_CAPTURE_QUEUE) {
+                    if (captureQueue.size >= maxCaptureQueue) {
                         captureQueue.removeFirst()
                         captureDropped++
                     }
@@ -191,7 +193,7 @@ class SourcePipeline(
         val copy = data.copyOf(safeSize)
         synchronized(lock) {
             if (!running) return
-            if (captureQueue.size >= MAX_CAPTURE_QUEUE) {
+            if (captureQueue.size >= maxCaptureQueue) {
                 captureQueue.removeFirst()
                 captureDropped++
             }
@@ -208,7 +210,8 @@ class SourcePipeline(
                 AppLog.e(TAG, "编码循环异常：${t.message}")
             }
             try {
-                Thread.sleep(2)
+                // PCM 档每秒 200 个 5ms 子帧，缩短休眠到 1ms 留足调度余量，避免采集队列积压丢帧
+                Thread.sleep(if (quality.isPcm) 1L else 2L)
             } catch (ie: InterruptedException) {
                 break
             }
@@ -338,8 +341,10 @@ class SourcePipeline(
     /** 日志 TAG、采集队列容量、ADPCM 展示码率与默认音频格式。 */
     companion object {
         private const val TAG = "SourcePipeline"
-        // 采集帧队列容量上限，超出时丢弃最旧帧
+        // 采集帧队列默认容量上限（20ms 档 16 帧 = 320ms），超出时丢弃最旧帧
         private const val MAX_CAPTURE_QUEUE = 16
+        // PCM 5ms 子帧采集队列上限（80 子帧 = 400ms），吸收源端编码/调度抖动，避免丢帧造成听感卡顿
+        private const val PCM_CAPTURE_QUEUE = 80
         // ADPCM 兜底编码的展示码率（kbps）
         private const val ADPCM_BITRATE_KBPS = 384
         // PCM 子帧时间戳步进（us）：一个 20ms 采集帧拆为 4 个 5ms 子帧

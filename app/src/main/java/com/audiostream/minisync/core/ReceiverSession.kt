@@ -504,9 +504,14 @@ class ReceiverSession(
                 }
             }
             State.CONNECTED -> {
-                if (nowUs - lastSourcePacketUs > SOURCE_TIMEOUT_US ||
-                    nowUs - lastAudioFrameUs > SOURCE_TIMEOUT_US
-                ) {
+                // 单播模式仍要求持续收到音频帧（源端停流时重连兜底）；
+                // AUTO 组播模式下缺音频由源端按 STATS multicastRxFrames 判定并回退单播，
+                // 接收端不能按音频超时重连，否则反复重握手会重置源端宽限期与零窗口计数，使 AUTO 回退永远无法触发；
+                // 手动组播模式保留重连兜底（可重新触发加入组播组）。
+                val autoMulticast = transportPolicy == TransportPolicy.AUTO &&
+                    transportMode == TransportMode.MULTICAST
+                val audioTimedOut = !autoMulticast && nowUs - lastAudioFrameUs > SOURCE_TIMEOUT_US
+                if (nowUs - lastSourcePacketUs > SOURCE_TIMEOUT_US || audioTimedOut) {
                     enterReconnect(nowUs)
                     return
                 }

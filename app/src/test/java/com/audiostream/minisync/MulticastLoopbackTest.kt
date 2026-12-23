@@ -103,6 +103,8 @@ class MulticastLoopbackTest {
             assertTrue("join multicast", rx.port.joinMulticast(group, rxPort))
 
             assertTrue(tx.start())
+            // 真实 SyncEngine 始终注入 fanoutTargets（SourceSession.activeTargets()）；存在活跃接收端时才走组播发送
+            tx.fanoutTargets = { listOf(InetSocketAddress("127.0.0.1", rxPort)) }
             tx.setMulticastAddress(group, rxPort)
             assertTrue(tx.setAudioTransport(TransportMode.MULTICAST))
             val pkt = audioPacket(1L)
@@ -110,6 +112,39 @@ class MulticastLoopbackTest {
             // 覆盖 sendLoop 的 MULTICAST 分支：真正把音频帧发到组播组并被接收
             assertTrue("sendLoop MULTICAST 路径应将音频发到组播组", rx.awaitSeq(1L))
             // 组播单发成功计入 fanoutFramesSent，且无发送错误
+            assertTrue("fanoutFramesSent 应累加", waitUntil(1000) { tx.fanoutFramesSent >= 1L })
+            assertEquals(0L, tx.sendErrors)
+        } finally {
+            tx.stop()
+            rx.stop()
+        }
+    }
+
+    @Test
+    fun multicastMode_enqueueFanout_withoutTargets_dropsAudio_untilTargetsPresent() {
+        val rx = Receiver()
+        val tx = UdpPort(0)
+        try {
+            rx.start()
+            val rxPort = rx.port.localPort
+            assertTrue("join multicast", rx.port.joinMulticast(group, rxPort))
+
+            assertTrue(tx.start())
+            tx.setMulticastAddress(group, rxPort)
+            assertTrue(tx.setAudioTransport(TransportMode.MULTICAST))
+            // 模拟全部接收端已超时：SyncEngine 注入的 fanoutTargets 返回空列表
+            tx.fanoutTargets = { emptyList() }
+            val p1 = audioPacket(1L)
+            assertTrue(tx.enqueueFanout(p1, p1.size))
+            assertFalse("无活跃接收端时 MULTICAST 不应向组播组发送音频", rx.awaitSeq(1L, 500))
+            assertEquals("无目标帧不应计入已发送", 0L, tx.fanoutFramesSent)
+            assertEquals(0L, tx.sendErrors)
+
+            // 有活跃接收端后恢复组播发送
+            tx.fanoutTargets = { listOf(InetSocketAddress("127.0.0.1", rxPort)) }
+            val p2 = audioPacket(2L)
+            assertTrue(tx.enqueueFanout(p2, p2.size))
+            assertTrue("存在活跃接收端后应恢复组播发送", rx.awaitSeq(2L))
             assertTrue("fanoutFramesSent 应累加", waitUntil(1000) { tx.fanoutFramesSent >= 1L })
             assertEquals(0L, tx.sendErrors)
         } finally {
@@ -151,6 +186,64 @@ class MulticastLoopbackTest {
             assertTrue("UNICAST 模式应发到单播目标", rx.awaitSeq(3L))
             assertTrue(waitUntil(1000) { tx.fanoutFramesSent >= 3L })
             assertEquals(0L, tx.sendErrors)
+        } finally {
+            tx.stop()
+            rx.stop()
+        }
+    }
+
+    @Test
+    fun interfaceScore_prefersLanOverCellularAndDeprioritizesTunnels() {
+        // Wi-Fi/热点/以太网命名应高于未知接口；蜂窝/VPN/隧道等接口应低于未知接口
+        val unknown = UdpPort.interfaceScore("unknown0")
+        for (lan in listOf("wlan0", "swlan0", "ap0", "softap0", "wifi0", "eth0", "enp3s0")) {
+            assertTrue("应优先局域网接口 $lan", UdpPort.interfaceScore(lan) > unknown)
+        }
+        for (low in listOf("rmnet_data0", "ccmni0", "ppp0", "tun0", "tap0", "radio0", "dummy0", "p2p0")) {
+            assertTrue("应降级非局域网接口 $low", UdpPort.interfaceScore(low) < unknown)
+        }
+        // 同为高优先级时得分一致（同分按系统枚举顺序决定）
+        assertEquals(UdpPort.interfaceScore("wlan0"), UdpPort.interfaceScore("eth0"))
+    }
+
+    @Test
+    fun preferredMulticastInterface_joinAndSendLoopback() {
+        // 选取本机真实 up、非回环、拥有 IPv4 的接口（与 UdpPort 首选逻辑一致）；
+        // 本机没有可用接口或不支持组播时跳过，避免环境造成的假失败
+        val nif = UdpPort.pickIpv4Interface()
+        if (nif == null || !nif.supportsMulticast()) {
+            println("MulticastLoopbackTest: 本机无支持组播的非回环 IPv4 接口，跳过首选接口测试")
+            return
+        }
+        val rx = UdpPort(0)
+        val tx = UdpPort(0)
+        try {
+            assertTrue(rx.start())
+            // setMulticastInterface(null) 仅恢复启发式选择，不应抛异常
+            rx.setMulticastInterface(null)
+            rx.setMulticastInterface(nif)
+            val port = rx.localPort
+            val latch = CountDownLatch(1)
+            rx.onPacket = { data, len, _ ->
+                Packet.decode(data, 0, len)?.let {
+                    if (it.type == PacketType.MCAST_PROBE) latch.countDown()
+                }
+            }
+            assertTrue("在首选接口上加入组播组", rx.joinMulticast(group, port))
+
+            // 发送端在 start() 之前设置首选接口，覆盖 start() 应用首选接口的路径
+            tx.setMulticastInterface(nif)
+            assertTrue(tx.start())
+            tx.setMulticastAddress(group, port)
+            val pkt = Packet(
+                type = PacketType.MCAST_PROBE, sessionId = 1L, peerId = 0,
+                dstId = Protocol.BROADCAST_ID, seq = 7L, payload = ByteArray(4),
+            ).encode()
+            assertTrue("经首选接口发送组播", tx.sendMulticast(pkt, pkt.size))
+            assertTrue("首选接口组播包应被接收", latch.await(2, TimeUnit.SECONDS))
+            // 运行中切换/清空首选接口也不应抛异常
+            tx.setMulticastInterface(null)
+            tx.setMulticastInterface(nif)
         } finally {
             tx.stop()
             rx.stop()

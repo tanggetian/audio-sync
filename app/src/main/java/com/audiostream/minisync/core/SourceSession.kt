@@ -13,8 +13,10 @@ import java.security.SecureRandom
  * - 校验 HELLO/PING/STATS/MCAST_ACK，回复 HELLO_ACK/PONG，生成 AUDIO 包头；
  * - 每秒依据新鲜 STATS 报告做会话级自适应延迟决策（快升慢降），变化时向所有活跃接收端逐个单播 SET_DELAY；
  * - 协议 v2 传输状态机：AUTO 初始单播并在首个接收端加入后探测组播（每 100ms 发 MCAST_PROBE，全部活跃接收端
- *   MCAST_ACK 确认则切组播并单播 SET_TRANSPORT(MULTICAST, epoch++)；800ms 未全部确认则固定单播，本会话不再探测）；
- *   组播下每 1s 周期探测，新加入接收端有 1.5s 宽限期，宽限期后连续两个 STATS 窗口 multicastRxFrames==0 则回退
+ *   MCAST_ACK 确认则切组播并单播 SET_TRANSPORT(MULTICAST, epoch++)；800ms 未全部确认则固定单播，本会话不再探测；
+ *   探测期间若全部接收端已超时移除则放弃本轮探测但不固定单播，后续新 HELLO 仍可重新探测）；
+ *   组播下仅在存在活跃接收端时每 1s 周期探测（全部接收端移除后停止探测，新 HELLO 加入后恢复），
+ *   新加入接收端有 1.5s 宽限期，宽限期后连续两个 STATS 窗口 multicastRxFrames==0 则回退
  *   单播并置 transportFallback=true（本会话不再切回）；MANUAL_MULTICAST 直接组播不探测不回退；
  *   MANUAL_UNICAST 始终单播、不探测、不回退。
  */
@@ -280,6 +282,12 @@ class SourceSession(
             } else {
                 probeStartedUs = now
             }
+        } else if (policy == TransportPolicy.AUTO &&
+            !transportResolvedUnicast &&
+            transportMode == TransportMode.MULTICAST
+        ) {
+            // 组播阶段新接收端加入：立即补发一次探测包，让新设备尽快确认组播可达（无需等满 1s 周期）
+            lastProbeSentUs = Long.MIN_VALUE / 2
         }
     }
 
@@ -351,15 +359,15 @@ class SourceSession(
                 lossFrames = stats.lossFrames,
             ),
         )
-        // 组播可达性判定（仅 AUTO 且当前处于组播模式）：宽限期内不计零窗口
-        if (policy == TransportPolicy.AUTO &&
-            transportMode == TransportMode.MULTICAST &&
-            now - slot.joinedAtUs >= MCAST_GRACE_US
-        ) {
+        if (transportMode == TransportMode.MULTICAST) {
             if (stats.multicastRxFrames > 0) {
+                // 组播模式下有接收帧即可确认可达（手动组播也刷新“组播已确认”展示）
                 slot.zeroMcastWindows = 0
                 slot.mcastConfirmed = true
-            } else {
+            } else if (policy == TransportPolicy.AUTO &&
+                now - slot.joinedAtUs >= MCAST_GRACE_US
+            ) {
+                // AUTO 组播可达性判定：宽限期内不计零窗口，连续两个零接收窗口触发回退单播
                 slot.zeroMcastWindows++
                 if (slot.zeroMcastWindows >= 2) {
                     fallbackToUnicast(now)
@@ -503,7 +511,9 @@ class SourceSession(
                 }
                 val freshReports = fresh.mapNotNull { it.report?.adaptive }
                 val urgent = freshReports.any { r ->
-                    r.lateFrames > 0 || r.underruns > 0 || r.lossFrames > 0 || r.suggestedDelayMs > currentDelay
+                    r.lateFrames > 0 || r.underruns > 0 ||
+                        r.lossFrames >= AdaptiveDelayController.LOSS_RISE_THRESHOLD_FRAMES ||
+                        r.suggestedDelayMs > currentDelay
                 }
                 val toUse = when {
                     urgent -> freshReports
@@ -534,16 +544,26 @@ class SourceSession(
         if (policy == TransportPolicy.AUTO) {
             val active = slots.filter { nowUs - it.lastSeenUs <= PEER_TIMEOUT_US }
             if (probing) {
-                // 探测阶段：每 100ms 发一次 MCAST_PROBE
-                if (nowUs - lastProbeSentUs >= PROBE_INTERVAL_US) sendProbe(nowUs)
-                if (active.isNotEmpty() && active.all { it.mcastConfirmed }) {
-                    enterMulticast(nowUs)
-                } else if (nowUs - probeStartedUs >= PROBE_TIMEOUT_US) {
-                    resolveUnicast(nowUs)
+                if (active.isEmpty()) {
+                    // 全部接收端已超时移除：放弃本轮探测但不固定单播（不置 transportResolvedUnicast、不递增 epoch、
+                    // 不发 SET_TRANSPORT），保持 AUTO 以便后续新 HELLO 重新探测
+                    probing = false
+                    probeStartedUs = 0L
+                    lastProbeSentUs = Long.MIN_VALUE / 2
+                } else {
+                    // 探测阶段：每 100ms 发一次 MCAST_PROBE；全部确认切组播，超时固定单播
+                    if (nowUs - lastProbeSentUs >= PROBE_INTERVAL_US) sendProbe(nowUs)
+                    if (active.all { it.mcastConfirmed }) {
+                        enterMulticast(nowUs)
+                    } else if (nowUs - probeStartedUs >= PROBE_TIMEOUT_US) {
+                        resolveUnicast(nowUs)
+                    }
                 }
             } else if (transportMode == TransportMode.MULTICAST) {
-                // 组播阶段：每 1s 周期探测，用于发现新加入接收端是否可达组播
-                if (nowUs - lastProbeSentUs >= MULTICAST_PROBE_INTERVAL_US) sendProbe(nowUs)
+                // 组播阶段：仅在存在活跃接收端时每 1s 周期探测；全部接收端移除后停止探测，新 HELLO 加入后恢复
+                if (active.isNotEmpty() && nowUs - lastProbeSentUs >= MULTICAST_PROBE_INTERVAL_US) {
+                    sendProbe(nowUs)
+                }
             } else if (!transportResolvedUnicast && active.isNotEmpty()) {
                 // 兜底：若因某种原因未在 HELLO 时启动探测，出现活跃接收端后开始探测并立即发首个探测包
                 startProbing(nowUs)

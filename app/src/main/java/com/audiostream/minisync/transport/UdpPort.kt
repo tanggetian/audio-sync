@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - sendTo 同步发送（控制包/单播回复），与 fanout 发送线程用锁互斥；
  * - sendMulticast 同步发送组播包（探测包/组播音频），与其它发送共用 sendLock；
  * - 组播能力基于 MulticastSocket（仍继承自 DatagramSocket），支持加入/离开组播组与发送目标管理；
- * - fanout 队列容量 32 帧，满丢最旧并计 droppedFrames。
+ * - fanout 队列容量 64 帧，满丢最旧并计 droppedFrames。
  */
 class UdpPort(private val bindPort: Int) {
     /** 保护 socket 与收发线程生命周期（start/stop）的互斥锁。 */
@@ -55,6 +55,11 @@ class UdpPort(private val bindPort: Int) {
     @Volatile private var joinedPort: Int = 0
     /** 加入组播组时实际使用的网络接口；leaveGroup 必须传入同一接口，null 表示默认接口。 */
     @Volatile private var joinedInterface: NetworkInterface? = null
+    /**
+     * 首选组播网络接口（由 SyncEngine 按 Android 活动网络注入或单测设置）；
+     * null 表示未指定，按接口名评分启发式选取局域网接口（见 [pickIpv4Interface]）。
+     */
+    @Volatile private var preferredInterface: NetworkInterface? = null
 
     /** 实际绑定端口；-1 表示未绑定（bindPort 为 0 时由系统分配临时端口）。 */
     @Volatile var localPort: Int = -1
@@ -105,6 +110,14 @@ class UdpPort(private val bindPort: Int) {
                 } catch (_: Throwable) {
                 }
                 s.bind(InetSocketAddress(bindPort))
+                // 启动前已指定首选组播接口时立即应用，保证组播出口走指定局域网接口（失败仅告警，不影响启动）
+                preferredInterface?.let { nif ->
+                    try {
+                        s.networkInterface = nif
+                    } catch (t: Throwable) {
+                        AppLog.w(TAG, "应用首选组播接口失败: ${t.message}")
+                    }
+                }
                 socket = s
                 localPort = s.localPort
                 running = true
@@ -182,9 +195,31 @@ class UdpPort(private val bindPort: Int) {
     }
 
     /**
+     * 设置首选组播网络接口（发送端组播出口与接收端加入组播组均优先使用该接口）。
+     * - 传入 null 表示清除首选，恢复按接口名评分的局域网接口启发式选择；
+     * - 当前 socket 已存在且 nif 非空时立即应用到 MulticastSocket.setNetworkInterface
+     *   （失败仅记告警，不改变统计计数）；
+     * - socket 尚未启动时仅保存，[start] 绑定时自动应用。
+     */
+    fun setMulticastInterface(nif: NetworkInterface?) {
+        preferredInterface = nif
+        if (nif == null) return
+        val s = socket ?: return
+        try {
+            synchronized(lock) {
+                // 持 lock 与 stop()/closeSocket 互斥；仅影响组播出口，已绑定 socket 可安全设置
+                if (socket === s) s.networkInterface = nif
+            }
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "设置组播接口失败: ${t.message}")
+        }
+    }
+
+    /**
      * 切换音频发送模式。
      * - [TransportMode.UNICAST]：sendLoop 走 fanoutTargets 逐目标单播；
-     * - [TransportMode.MULTICAST]：sendLoop 只向组播目标发送一次；未配置组播地址时自动退回单播扇出，避免丢流。
+     * - [TransportMode.MULTICAST]：存在活跃接收端（fanoutTargets 非空）且已配置组播目标时，
+     *   sendLoop 只向组播目标发送一次；未配置组播地址时自动退回单播扇出，避免丢流；无活跃接收端时丢弃音频帧。
      * @return 端口未运行时返回 false 且不修改；否则记录模式并返回 true
      */
     fun setAudioTransport(mode: TransportMode): Boolean {
@@ -220,7 +255,9 @@ class UdpPort(private val bindPort: Int) {
 
     /**
      * 在已绑定的 socket 上加入组播组（接收端调用）。
-     * 优先选取第一个 up 且非回环、拥有 IPv4 地址的网络接口；找不到时使用默认接口（null）。
+     * 优先使用已注入的首选接口 [preferredInterface]；未指定时按接口名评分选取局域网 IPv4 接口
+     * （[pickIpv4Interface]，优先 wlan/eth 等，避开 rmnet 等蜂窝/VPN 接口）；找不到时使用默认接口（null）。
+     * 选中接口时同时将其设为组播出口（MulticastSocket.setNetworkInterface，失败仅告警）。
      * 加入失败记录日志并返回 false；重复加入同一组/端口幂等返回 true。
      */
     fun joinMulticast(group: Int, port: Int): Boolean {
@@ -232,14 +269,23 @@ class UdpPort(private val bindPort: Int) {
         if (joinedGroup != 0) leaveMulticast()
         return try {
             val addr = InetSocketAddress(multicastGroupToAddress(group), port)
-            val nif = findIpv4Interface()
+            val nif = preferredInterface ?: pickIpv4Interface()
             synchronized(lock) {
+                if (nif != null) {
+                    try {
+                        // 固定组播出口接口，避免多网卡设备（如蜂窝优先）从其他接口发出组播
+                        s.networkInterface = nif
+                    } catch (t: Throwable) {
+                        AppLog.w(TAG, "设置组播出口接口失败: ${t.message}")
+                    }
+                }
                 // 记录实际使用的接口，leaveGroup 时必须传入同一接口
                 s.joinGroup(addr, nif)
                 joinedGroup = group
                 joinedPort = port
                 joinedInterface = nif
             }
+            AppLog.i(TAG, "已加入组播组 ${multicastGroupToAddress(group).hostAddress}:$port 接口=${nif?.name ?: "默认"}")
             true
         } catch (t: Throwable) {
             AppLog.w(TAG, "加入组播组失败: ${t.message}")
@@ -337,8 +383,10 @@ class UdpPort(private val bindPort: Int) {
 
     /**
      * 发送循环：限时轮询 fanout 队列。
-     * - MULTICAST 且已配置组播目标：只向组播组发送一次；
-     * - 否则（UNICAST，或 MULTICAST 未配置组播地址而回退）：取目标快照逐目标单播，无目标直接丢弃；
+     * - 每帧发送前先取 fanoutTargets 快照；无活跃目标（全部接收端已移除）时任何模式都直接丢弃该帧，
+     *   避免源端在没有接收端时仍向组播组/单播发送音频；
+     * - 有活跃目标且 MULTICAST、已配置组播目标：只向组播组发送一次；
+     * - 否则（UNICAST，或 MULTICAST 未配置组播地址而回退）：逐目标单播扇出；
      * 停止时中断退出。
      */
     private fun sendLoop(s: DatagramSocket) {
@@ -346,14 +394,14 @@ class UdpPort(private val bindPort: Int) {
             try {
                 // 限时等待下一帧，超时后回到循环检查 running
                 val packet = audioQueue.pollFirst(20, TimeUnit.MILLISECONDS) ?: continue
+                // 每帧发送前取目标快照；没有任何活跃接收端时该帧直接丢弃（组播与单播一致）
+                val targets = fanoutTargets?.invoke() ?: emptyList()
+                if (targets.isEmpty()) continue
                 // 组播模式且已配置组播目标：单次发送到组播组
                 if (audioTransport == TransportMode.MULTICAST && multicastGroup != 0 && multicastPort > 0) {
                     if (sendMulticast(packet, packet.size)) _fanoutFramesSent.incrementAndGet()
                     continue
                 }
-                // 每帧发送前取目标快照；无目标时该帧直接丢弃
-                val targets = fanoutTargets?.invoke() ?: emptyList()
-                if (targets.isEmpty()) continue
                 var sentAny = false
                 for (target in targets) {
                     try {
@@ -391,7 +439,7 @@ class UdpPort(private val bindPort: Int) {
         /** socket 收发缓冲区大小（字节），为单数据报上限留足余量。 */
         private const val BUFFER_SIZE = 64 * 1024
         /** fanout 队列容量（帧）；满时丢最旧帧并计入 droppedFrames。 */
-        private const val FANOUT_QUEUE_CAPACITY = 32
+        private const val FANOUT_QUEUE_CAPACITY = 64
 
         /**
          * 将 IPv4 四字节打包的组地址 Int 转为 [InetAddress]。
@@ -406,17 +454,58 @@ class UdpPort(private val bindPort: Int) {
             ),
         )
 
-        /** 选取第一个 up 且非回环、拥有 IPv4 地址的网络接口；找不到返回 null（使用默认接口）。 */
-        private fun findIpv4Interface(): NetworkInterface? {
+        /** 局域网/Wi-Fi/热点/以太网类接口名前缀。 */
+        private val LAN_INTERFACE_PREFIXES = listOf("wlan", "swlan", "ap", "softap", "wifi", "wi-fi", "eth", "en")
+
+        /** 蜂窝/VPN/隧道等不应优先用于组播的接口名前缀（p2p 为 Wi-Fi Direct，同样降级）。 */
+        private val DEPRIORITIZED_INTERFACE_PREFIXES =
+            listOf("rmnet", "ccmni", "ppp", "tun", "tap", "radio", "dummy", "p2p")
+
+        /** 局域网类接口得分。 */
+        private const val SCORE_LAN = 10
+
+        /** 蜂窝/VPN/隧道等接口得分。 */
+        private const val SCORE_DEPRIORITIZED = -10
+
+        /**
+         * 按接口名计算组播优先级得分（名称转小写后按前缀匹配，结果确定可测）：
+         * - 局域网/Wi-Fi/热点/以太网前缀（wlan、swlan、ap、softap、wifi、wi-fi、eth、en）得 +10；
+         * - 蜂窝/VPN/隧道等前缀（rmnet、ccmni、ppp、tun、tap、radio、dummy、p2p）得 -10；
+         * - 其他未知接口得 0。
+         */
+        internal fun interfaceScore(name: String): Int {
+            val n = name.lowercase()
+            return when {
+                LAN_INTERFACE_PREFIXES.any { n.startsWith(it) } -> SCORE_LAN
+                DEPRIORITIZED_INTERFACE_PREFIXES.any { n.startsWith(it) } -> SCORE_DEPRIORITIZED
+                else -> 0
+            }
+        }
+
+        /**
+         * 选取用于组播的 IPv4 网络接口：过滤出 isUp、非回环且拥有 IPv4 地址的接口，
+         * 再按 [interfaceScore] 取得分最高者（优先 wlan/eth 等局域网接口，避开 rmnet 等蜂窝/VPN 接口）；
+         * 同分按系统枚举顺序取先出现者（严格大于才替换）；没有符合条件的接口时返回 null（使用默认接口）。
+         */
+        internal fun pickIpv4Interface(): NetworkInterface? {
             return try {
                 val all = NetworkInterface.getNetworkInterfaces()?.toList() ?: return null
-                all.firstOrNull { nif ->
-                    try {
+                var best: NetworkInterface? = null
+                var bestScore = Int.MIN_VALUE
+                for (nif in all) {
+                    val eligible = try {
                         nif.isUp && !nif.isLoopback && nif.inetAddresses.toList().any { it is Inet4Address }
                     } catch (_: Throwable) {
                         false
                     }
+                    if (!eligible) continue
+                    val score = interfaceScore(nif.name)
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = nif
+                    }
                 }
+                best
             } catch (_: Throwable) {
                 null
             }

@@ -2,7 +2,7 @@ package com.audiostream.minisync.sync
 
 /**
  * 接收端抖动缓冲（纯逻辑）。
- * - 按 captureTsUs 升序插入（UDP 乱序重排），同 seq 重复丢弃；
+ * - 按 seq 升序插入（音频真实播放顺序；UDP 乱序重排；captureTs 仅用于排程，不作为排序依据，避免时间戳抖动/重叠打乱顺序），同 seq 重复丢弃；
  * - 拒绝越界或单次跳变超限的 seq（防止伪造/溢出序号毒化高水位），跳变上限可按帧时长配置；
  * - 默认容量 220 帧（按 3000ms 最大会话延迟 + 抖动余量预留，20ms/帧 ≈ 4.4s）；
  *   5ms 档由会话经 [configure] 配置为 800 帧（maxSeqJump=2000），满则丢最旧（保新弃旧）；
@@ -87,7 +87,7 @@ class JitterBuffer(
         maxSeenSeq = -1L
     }
 
-    /** 入队一帧：拒绝非法/重复/旧序号，按采集时间插入，超容量丢最旧。返回是否接受。 */
+    /** 入队一帧：拒绝非法/重复/旧序号，按 seq 升序插入，超容量丢最旧。返回是否接受。 */
     @Synchronized
     fun offer(frame: Frame): Boolean {
         if (frame.seq < 0L || frame.seq > MAX_SEQ) {
@@ -108,12 +108,11 @@ class JitterBuffer(
                 return false
             }
         }
+        // 以 seq 为唯一排序键：seq 是发送端按采集顺序递增的真实播放顺序；
+        // captureTs 可能因采集读取抖动出现重叠/回退（尤其 5ms PCM 子帧），按时间戳排序会打乱 seq 顺序
         var insertAt = frames.size
         for (i in frames.indices) {
-            val f = frames[i]
-            if (f.captureTsUs > frame.captureTsUs ||
-                (f.captureTsUs == frame.captureTsUs && f.seq > frame.seq)
-            ) {
+            if (frames[i].seq > frame.seq) {
                 insertAt = i
                 break
             }

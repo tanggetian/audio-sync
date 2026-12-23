@@ -141,10 +141,14 @@ class SystemAudioCapture(
 
         // 采集线程：累积读满一整帧才回调；短读保留已填偏移，跨轮继续读
         var frameIndex = 0L
+        val frameUs = frameDurationMs * 1000L
         thread = Thread({
             val chunk = ByteArray(actualFrameBytes)
             var filled = 0
             var readErrors = 0
+            // 样本时钟时间戳：首帧对齐墙钟，其后每帧严格 +20ms；
+            // 仅当采集线程停顿导致与墙钟偏差过大时重新对齐，避免读抖动造成子帧时间戳重叠
+            var nextFrameTsUs = 0L
             while (running) {
                 // read 返回正数为本次读到的字节数，0 为空读，负数为错误
                 val n = try {
@@ -157,8 +161,13 @@ class SystemAudioCapture(
                     readErrors = 0
                     if (filled < actualFrameBytes) continue
                     filled = 0
-                    // 以读满时刻回推帧时长作为帧起始时间戳，保证同帧时间轴一致
-                    val ts = MonotonicClock.nowUs() - frameDurationMs * 1000L
+                    val wallFrameTsUs = MonotonicClock.nowUs() - frameUs
+                    if (nextFrameTsUs == 0L || kotlin.math.abs(wallFrameTsUs - nextFrameTsUs) > MAX_TS_REANCHOR_US) {
+                        // 首帧或采集长时间停顿/积压后重新对齐墙钟，其余时候保持样本时钟严格单调
+                        nextFrameTsUs = wallFrameTsUs
+                    }
+                    val ts = nextFrameTsUs
+                    nextFrameTsUs += frameUs
                     try {
                         listener.onFrame(chunk, actualFrameBytes, ts, frameIndex)
                     } catch (t: Throwable) {
@@ -225,5 +234,7 @@ class SystemAudioCapture(
         private const val TAG = "SystemAudioCapture"
         // 连续读失败达到该次数后判定采集中断并回调 onError
         private const val MAX_READ_ERRORS = 50
+        // 采集时间戳与墙钟偏差超过该值（200ms）时重新对齐，抵消长停顿/严重积压
+        private const val MAX_TS_REANCHOR_US = 200_000L
     }
 }

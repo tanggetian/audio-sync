@@ -3,6 +3,8 @@ package com.audiostream.minisync.core
 import android.content.Context
 import android.media.AudioFormat
 import android.media.projection.MediaProjection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import com.audiostream.minisync.capture.SystemAudioCapture
 import com.audiostream.minisync.codec.AudioCodec
@@ -13,6 +15,7 @@ import com.audiostream.minisync.source.SourcePipeline
 import com.audiostream.minisync.takeover.SourceMonitor
 import com.audiostream.minisync.transport.DiscoveryPort
 import com.audiostream.minisync.transport.UdpPort
+import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -101,6 +104,8 @@ class SyncEngine(private val context: Context) {
             return failStart(SyncRole.SOURCE, "音频端口 ${UdpPort.AUDIO_PORT} 绑定失败")
         }
         udpPort = udp
+        // 首选组播接口：活动网络为 Wi-Fi/以太网时绑定其接口，避免手机开启移动数据时组播走蜂窝接口
+        preferredMulticastInterface()?.let { udp.setMulticastInterface(it) }
 
         val disc = DiscoveryPort(UdpPort.DISCOVERY_PORT)
         // 发现端口绑定失败不阻塞启动，仅记录告警（自动发现不可用，仍可手动连接）
@@ -232,6 +237,12 @@ class SyncEngine(private val context: Context) {
         }
         udpPort = udp
         val sourceAddr = InetSocketAddress(addr, port)
+        // 首选组播接口：优先按到源地址的实际路由出口选取（兼容双 Wi-Fi/多网卡/蜂窝共存），
+        // 其次回退活动 Wi-Fi/以太网或局域网名称评分；在接收会话创建与加入组播组之前应用
+        (interfaceForRoute(sourceAddr) ?: preferredMulticastInterface())?.let { nif ->
+            udp.setMulticastInterface(nif)
+            AppLog.i(TAG, "接收端首选组播接口=${nif.name}")
+        }
         val devId = loadOrCreateDeviceId()
         // preferredDelayMs 传 0：初始延迟以源端 HELLO_ACK 下发的值为准
         val session = ReceiverSession(
@@ -523,7 +534,8 @@ class SyncEngine(private val context: Context) {
                 stateText = stateText,
                 message = playbackError,
                 delayMs = snap.delayMs,
-                bitrateKbps = if (snap.bitrateKbps > 0) snap.bitrateKbps else if (snap.isAdpcm) 384 else 256,
+                // ADPCM 兜底固定按 384 kbps 展示（与发送端/README 的 ADPCM · 384 kbps 一致）；其余按 HELLO_ACK 协商码率
+                bitrateKbps = if (snap.isAdpcm) 384 else if (snap.bitrateKbps > 0) snap.bitrateKbps else 256,
                 codecName = ses.codecName(),
                 localIp = cachedLocalIp,
                 rttMs = snap.rttMs,
@@ -579,12 +591,85 @@ class SyncEngine(private val context: Context) {
     }
 
     /**
+     * 查询当前活动网络的首选组播接口：优先活动网络为 Wi-Fi/以太网时的接口；
+     * 否则回退到持有本机局域网 IP 的接口（覆盖无互联网 Wi-Fi/热点场景）；
+     * 均不可用时返回 null，交由 UdpPort 的局域网名称启发式选择。任何异常记录告警并返回 null。
+     */
+    private fun preferredMulticastInterface(): NetworkInterface? {
+        try {
+            val cm = context.getSystemService(ConnectivityManager::class.java)
+            val active = cm?.activeNetwork
+            if (cm != null && active != null) {
+                val caps = cm.getNetworkCapabilities(active)
+                if (caps != null &&
+                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                ) {
+                    val name = cm.getLinkProperties(active)?.interfaceName
+                    val nif = if (name.isNullOrBlank()) null else NetworkInterface.getByName(name)
+                    // 接口切换中可能尚未 up 或暂时没有 IPv4：继续尝试后续回退
+                    if (nif != null && isUsableIpv4Interface(nif)) return nif
+                }
+            }
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "查询活动网络组播接口失败：${t.message}")
+        }
+        // 活动网络是蜂窝或无法判定时，按本机检测到的局域网 IP 反查持有该地址的接口
+        if (cachedLocalIp.isNotBlank()) {
+            findInterfaceWithIpv4(cachedLocalIp)?.let { return it }
+        }
+        return null
+    }
+
+    /** 通过 UDP connect（不实际发包）查询到目标地址的路由出口本地 IPv4，并匹配对应网络接口。 */
+    private fun interfaceForRoute(target: InetSocketAddress): NetworkInterface? {
+        return try {
+            DatagramSocket().use { probe ->
+                probe.connect(target)
+                val host = (probe.localAddress as? Inet4Address)?.hostAddress ?: return null
+                findInterfaceWithIpv4(host)
+            }
+        } catch (t: Throwable) {
+            AppLog.w(TAG, "解析到目标地址的路由接口失败：${t.message}")
+            null
+        }
+    }
+
+    /** 查找持有指定 IPv4 地址、处于 up 且非回环的网络接口。 */
+    private fun findInterfaceWithIpv4(hostAddress: String): NetworkInterface? {
+        return try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().firstOrNull { nif ->
+                try {
+                    nif.isUp && !nif.isLoopback && nif.inetAddresses.toList().any {
+                        it is Inet4Address && it.hostAddress == hostAddress
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** 网络接口是否处于可用状态（up、非回环且拥有 IPv4 地址）。 */
+    private fun isUsableIpv4Interface(nif: NetworkInterface): Boolean {
+        return try {
+            nif.isUp && !nif.isLoopback && nif.inetAddresses.toList().any { it is Inet4Address }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
      * 探测本机局域网 IPv4：遍历已启用且非回环的网卡，优先返回站点本地地址（私有网段），
      * 否则退回首个可用 IPv4，探测不到时返回空串。单个网卡/地址异常不影响整体探测。
      */
     private fun detectLocalIp(): String {
         return try {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ""
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                // 按 UdpPort 的局域网接口评分排序（wlan/eth 优先，蜂窝/VPN/隧道降权），避免双网卡时取到蜂窝 IP
+                .sortedByDescending { UdpPort.interfaceScore(it.name) }
             var fallback = ""
             for (nif in interfaces) {
                 try {

@@ -76,13 +76,22 @@ class ReceiverStatsTest {
 
     @Test
     fun lossOnly_bumpsSuggestedAtLeast20ms() {
+        // 孤立少量丢包（低于阈值）不抬 D：避免组播正常零星丢帧把延迟推高
+        val iso = ReceiverStats()
+        iso.onAudioArrived(80)
+        iso.onAudioSeq(0)
+        iso.onAudioSeq(3) // 缺 2 帧（< 阈值 3）
+        val wIso = iso.endWindow(currentDelayMs = 160)
+        assertEquals(2, wIso.lossFrames)
+        assertEquals(170, wIso.suggestedDelayMs) // 仅由 maxTransit+90 决定
+
         val s = ReceiverStats()
         s.onAudioArrived(80)
         s.onAudioSeq(0)
         s.onAudioSeq(1)
-        s.onAudioSeq(4) // 缺 2 帧
+        s.onAudioSeq(5) // 缺 2,3,4 共 3 帧（达到阈值）
         val w = s.endWindow(currentDelayMs = 160)
-        assertEquals(2, w.lossFrames)
+        assertEquals(3, w.lossFrames)
         assertEquals(180, w.suggestedDelayMs) // max(170, 160+20)
 
         // loss 优先级低于 late/underrun

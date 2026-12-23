@@ -337,6 +337,13 @@ class SourceSessionTest {
             assertEquals(TransportMode.MULTICAST, s.transportMode())
             assertFalse(s.transportFallback())
             assertEquals(0L, s.snapshot().transportEpoch)
+            // 手动组播收到组播帧时刷新“组播已确认”展示，但仍不切换模式/epoch
+            t += 1_000_000L
+            val stRx = statsV2Bytes(99L, ack.assignedPeerId, t, multicastRxFrames = 5)
+            s.onPacket(stRx, stRx.size, addr)
+            assertTrue(s.snapshot().peers.single().mcastConfirmed)
+            assertEquals(TransportMode.MULTICAST, s.transportMode())
+            assertEquals(0L, s.snapshot().transportEpoch)
         }
     }
 
@@ -606,6 +613,184 @@ class SourceSessionTest {
         assertEquals(TransportMode.UNICAST, s.transportMode())
         assertEquals("回退后不应继续发送组播探测", mcBefore, mc.size)
         assertEquals("回退后不应再次下发 SET_TRANSPORT", stBefore, out.count { it.first.type == PacketType.SET_TRANSPORT })
+    }
+
+    @Test
+    fun autoTransport_multicastStopsProbingWhenAllPeersExpire() {
+        val mc = ArrayList<Packet>()
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            sendMulticast = { bytes -> Packet.decode(bytes, 0, bytes.size)?.let { mc.add(it) } },
+        )
+        val addrA = InetSocketAddress("10.0.0.1", 50000)
+        enterMulticastViaAck(s, out, mc, t, ByteArray(16) { 1 }, addrA)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        val mcAfterSwitch = mc.size
+        out.clear()
+
+        // 不再收到任何接收端包：超过 PEER_TIMEOUT 后 onTick 移除全部槽位
+        t += SourceSession.PEER_TIMEOUT_US + 100_000L
+        s.onTick(t)
+        assertEquals(0, s.snapshot().receiverCount)
+        assertTrue("无活跃接收端时音频单播目标应为空", s.activeTargets().isEmpty())
+        assertEquals("接收端全部超时后不得再发探测包", mcAfterSwitch, mc.size)
+
+        // 之后数秒持续推进时钟：不得继续周期探测，也不得切换/回退传输模式
+        repeat(40) {
+            t += 100_000L
+            s.onTick(t)
+        }
+        assertEquals("全部接收端移除后应停止组播探测", mcAfterSwitch, mc.size)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        assertFalse(s.transportFallback())
+        assertEquals(0, out.count { it.first.type == PacketType.SET_TRANSPORT })
+        assertEquals(1L, s.snapshot().transportEpoch)
+    }
+
+    @Test
+    fun autoTransport_multicastResumesProbingAfterIdleGapOnNewHello() {
+        val mc = ArrayList<Packet>()
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            sendMulticast = { bytes -> Packet.decode(bytes, 0, bytes.size)?.let { mc.add(it) } },
+        )
+        val addrA = InetSocketAddress("10.0.0.1", 50000)
+        enterMulticastViaAck(s, out, mc, t, ByteArray(16) { 1 }, addrA)
+        out.clear()
+        // 推进到超过 PEER_TIMEOUT，让唯一接收端在 onTick 中被移除；随后空闲 5 秒不应再产生探测包
+        t += SourceSession.PEER_TIMEOUT_US + 100_000L
+        s.onTick(t)
+        assertEquals(0, s.snapshot().receiverCount)
+        repeat(50) {
+            t += 100_000L
+            s.onTick(t)
+        }
+        val mcIdle = mc.size
+        assertEquals("全部接收端移除后空闲期间不应发送探测包", 1, mcIdle)
+
+        // 新 HELLO 到来：保持组播模式，新槽位初始未确认，下一次 tick 立即恢复探测
+        val addrB = InetSocketAddress("10.0.0.2", 50001)
+        val hB = helloBytes(ByteArray(16) { 2 }, 50001)
+        s.onPacket(hB, hB.size, addrB)
+        val ackB = HelloAckPayload.decode(
+            out.last { it.first.type == PacketType.HELLO_ACK && it.second == addrB }.first.payload,
+        )!!
+        assertEquals(TransportMode.MULTICAST.ordinal, ackB.transportMode)
+        assertTrue(out.none { it.first.type == PacketType.SET_TRANSPORT })
+        s.onTick(t)
+        assertEquals("新接收端加入后应恢复组播周期探测", mcIdle + 1, mc.size)
+        val probe = mc.last()
+        assertEquals(PacketType.MCAST_PROBE, probe.type)
+        assertFalse("新槽位初始应为未确认", s.snapshot().peers.single().mcastConfirmed)
+
+        // 新接收端回 ACK：确认组播可达，仍保持组播且不重复下发 SET_TRANSPORT
+        val mackB = mcastAckBytes(99L, ackB.assignedPeerId, probe.seq, t)
+        s.onPacket(mackB, mackB.size, addrB)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        assertTrue(s.snapshot().peers.single().mcastConfirmed)
+        assertEquals(listOf(addrB), s.activeTargets())
+        assertTrue(out.none { it.first.type == PacketType.SET_TRANSPORT })
+        assertEquals(1L, s.snapshot().transportEpoch)
+    }
+
+    @Test
+    fun multicast_newPeerHello_probesPromptlyWithoutWaitingInterval() {
+        val mc = ArrayList<Packet>()
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            sendMulticast = { bytes -> Packet.decode(bytes, 0, bytes.size)?.let { mc.add(it) } },
+        )
+        val addrA = InetSocketAddress("10.0.0.1", 50000)
+        val addrB = InetSocketAddress("10.0.0.2", 50001)
+        val ackA = enterMulticastViaAck(s, out, mc, t, ByteArray(16) { 1 }, addrA)
+        // 进入组播 1s 后发出周期探测
+        t += 1_000_000L
+        keepAlive(s, ackA.assignedPeerId, addrA, t)
+        s.onTick(t)
+        assertEquals(2, mc.size)
+        val lastPeriodicT = t
+
+        // 周期探测后仅 100ms 新接收端 HELLO 加入：下一次 tick 立即补发探测，无需等满 1s
+        t = lastPeriodicT + 100_000L
+        val hB = helloBytes(ByteArray(16) { 2 }, 50001)
+        s.onPacket(hB, hB.size, addrB)
+        s.onTick(t)
+        assertEquals("新接收端加入时应立即发探测包", 3, mc.size)
+        assertEquals(PacketType.MCAST_PROBE, mc.last().type)
+        assertTrue(
+            "已有接收端确认状态不应被新接收端重置",
+            s.snapshot().peers.first { it.peerId == ackA.assignedPeerId }.mcastConfirmed,
+        )
+    }
+
+    @Test
+    fun autoTransport_probingAbandonedWhenAllPeersExpire_doesNotPinUnicast() {
+        val mc = ArrayList<Packet>()
+        val out = ArrayList<Pair<Packet, InetSocketAddress>>()
+        var t = 1_000_000_000L
+        val s = SourceSession(
+            sessionId = 99L, deviceName = "src", clock = { t },
+            send = { data, addr -> Packet.decode(data, 0, data.size)?.let { out.add(it to addr) } },
+            sendMulticast = { bytes -> Packet.decode(bytes, 0, bytes.size)?.let { mc.add(it) } },
+        )
+        val addrA = InetSocketAddress("10.0.0.1", 50000)
+        val hA = helloBytes(ByteArray(16) { 1 }, 50000)
+        s.onPacket(hA, hA.size, addrA)
+        val t0 = t
+        s.onTick(t)
+        assertEquals("HELLO 后应开始探测", 1, mc.size)
+        out.clear()
+
+        // 尚未确认前接收端全部超时（超过 PEER_TIMEOUT 且超过 PROBE_TIMEOUT）：
+        // 应放弃探测但不固定单播、不递增 transportEpoch、不下发 SET_TRANSPORT
+        t = t0 + SourceSession.PEER_TIMEOUT_US + 100_000L
+        s.onTick(t)
+        assertEquals(0, s.snapshot().receiverCount)
+        assertEquals(TransportMode.UNICAST, s.transportMode())
+        assertEquals("放弃探测不应固定单播", 0L, s.snapshot().transportEpoch)
+        assertFalse(s.transportFallback())
+        assertTrue("无接收端时不得下发 SET_TRANSPORT", out.none { it.first.type == PacketType.SET_TRANSPORT })
+        assertEquals("放弃探测后不得再发探测包", 1, mc.size)
+
+        // 随后 3 秒无接收端：不得继续探测，也不得自动判定超时固定单播
+        repeat(30) {
+            t += 100_000L
+            s.onTick(t)
+        }
+        assertEquals(1, mc.size)
+        assertEquals(0L, s.snapshot().transportEpoch)
+        assertTrue(out.none { it.first.type == PacketType.SET_TRANSPORT })
+
+        // 新接收端 HELLO 仍可重新探测，并经 MCAST_ACK 切入组播
+        val addrB = InetSocketAddress("10.0.0.2", 50001)
+        val hB = helloBytes(ByteArray(16) { 2 }, 50001)
+        s.onPacket(hB, hB.size, addrB)
+        val ackB = HelloAckPayload.decode(
+            out.last { it.first.type == PacketType.HELLO_ACK && it.second == addrB }.first.payload,
+        )!!
+        assertEquals(TransportMode.UNICAST.ordinal, ackB.transportMode)
+        s.onTick(t)
+        assertEquals("新 HELLO 应重新开始探测", 2, mc.size)
+        assertEquals(PacketType.MCAST_PROBE, mc.last().type)
+        val mackB = mcastAckBytes(99L, ackB.assignedPeerId, mc.last().seq, t)
+        s.onPacket(mackB, mackB.size, addrB)
+        assertEquals(TransportMode.MULTICAST, s.transportMode())
+        assertEquals(1L, s.snapshot().transportEpoch)
+        val st = out.last { it.first.type == PacketType.SET_TRANSPORT }
+        assertEquals(addrB, st.second)
+        val stp = SetTransportPayload.decode(st.first.payload, st.first.payload.size)!!
+        assertEquals(TransportMode.MULTICAST.ordinal, stp.transportMode)
+        assertEquals(1L, stp.epoch)
+        assertEquals(1, s.snapshot().receiverCount)
     }
 
     @Test

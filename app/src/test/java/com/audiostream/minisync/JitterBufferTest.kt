@@ -25,6 +25,18 @@ class JitterBufferTest {
     }
 
     @Test
+    fun offer_ordersBySeqWhenCaptureTimestampsOverlap() {
+        val jb = JitterBuffer()
+        // 模拟 5ms 多子帧采集时间戳重叠（两帧共 8 个子帧，时间戳均为 base..base+15ms 交错）：
+        // 播放顺序必须严格按 seq，不能被时间戳排序打乱
+        val base = 2_000_000L
+        for (seq in 0L..7L) {
+            assertTrue(jb.offer(frame(seq, base + (seq % 4) * 5_000L)))
+        }
+        assertEquals(listOf(0L, 1L, 2L, 3L, 4L, 5L, 6L, 7L), jb.snapshotSeqs())
+    }
+
+    @Test
     fun offer_rejectsDuplicateSeqAndAlreadyRemovedSeq() {
         val jb = JitterBuffer()
         assertTrue(jb.offer(frame(0, 2_000_000L)))
