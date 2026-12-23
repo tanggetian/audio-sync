@@ -1,7 +1,7 @@
 # 音频同步（Audio Sync）
 
 [![Version](https://img.shields.io/badge/version-1.1.0-blue)](../../releases/latest)
-![Platform](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
+![Platform](https://img.shields.io/badge/Android-5.1%2B-3DDC84?logo=android&logoColor=white)
 ![APK](https://img.shields.io/badge/APK-1.76%20MB-brightgreen)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -65,11 +65,14 @@
 
 ## 下载与安装
 
-- **下载**：v1.1.0 可从 [Releases](../../releases/latest) 下载 APK（`audio-sync-v1.1.0.apk`，release 签名；文件名与大小以 Release 页面为准）。
+- **下载**：可从 [Releases](../../releases/latest) 下载：
+  - 主端「音频同步」`audio-sync-v1.1.0.apk`（约 1.76 MB，release 签名；文件名与大小以 Release 页面为准）；
+  - 轻量端「音频同步 L」`audio-sync-L-v1.0.apk`（约 114 KB，仅接收端，Android 5.1+ 可用）。
 - **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
 
 ```bash
-adb install -r audio-sync-v1.1.0.apk
+adb install -r audio-sync-v1.1.0.apk   # 主端
+adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端共存）
 ```
 
 - **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力），旧设备请改用[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1+）。
@@ -129,7 +132,7 @@ adb install -r audio-sync-v1.1.0.apk
 | 网络与 Wi-Fi 组播 | 局域网通信、组播传输、自动发现 |
 | 唤醒锁、音频设置 | 防止休眠、音量接管 |
 
-不申请定位、蓝牙、存储权限；无账号与云端上传。
+不申请定位、蓝牙、存储权限；无账号与云端上传。轻量端「音频同步 L」只做接收端，不申请录音权限。
 
 ## 界面指标说明
 
