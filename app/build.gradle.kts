@@ -77,6 +77,9 @@ android {
 }
 
 dependencies {
+    // 协议与同步核心：与轻量接收端（:app-lite）共用同一份实现，协议改动只需在此修改一次
+    implementation(project(":core"))
+
     // 仅保留实际使用的依赖：移除未引用的 appcompat、material-icons-extended、
     // lifecycle-runtime-ktx / lifecycle-service / lifecycle-viewmodel-compose、ui-tooling 与 coroutines-test
     implementation("androidx.core:core-ktx:1.13.1")

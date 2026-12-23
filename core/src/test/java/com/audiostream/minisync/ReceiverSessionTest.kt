@@ -23,7 +23,13 @@ import java.net.InetSocketAddress
 /** 接收端会话测试：握手、时钟超时重连、3000ms 延迟钳位、播放计数、协议 v2 帧时长/组播控制与 STATS v2。 */
 class ReceiverSessionTest {
 
-    private class Rig {
+    private class Rig(
+        /**
+         * 是否把本机实测输出延迟计入 STATS 建议延迟下限。
+         * 默认关闭（与主端既有行为一致）；旧机兼容场景（Android 5.1）需要开启。
+         */
+        private val reportSinkLatencyInStats: Boolean = false,
+    ) {
         companion object {
             /** 测试用组播组地址（239.255.1.100，IPv4 主机序 int）。 */
             val GROUP = 0xEFFF0164.toInt()
@@ -46,6 +52,7 @@ class ReceiverSessionTest {
             clock = { now },
             jitter = jitter,
             onMulticastControl = { join, g, p -> joinCalls.add(join to (g to p)) },
+            reportSinkLatencyInStats = reportSinkLatencyInStats,
         )
 
         private fun sourceAddr() = InetSocketAddress("127.0.0.1", 57421)
@@ -684,5 +691,26 @@ class ReceiverSessionTest {
         assertEquals(256, stopped.bitrateKbps)
         assertFalse(stopped.isPcm)
         assertEquals("Opus", rig.session.codecName())
+    }
+
+    @Test
+    fun statsSuggestedDelay_includesMeasuredOutputLatency() {
+        // 旧机（Android 5.1）打开开关后，STATS 的建议延迟必须包含实测输出延迟
+        val rig = Rig(reportSinkLatencyInStats = true)
+        rig.connect()
+        rig.sendPong()
+        rig.now += 60_000L
+        rig.session.onTick(rig.now)
+        rig.sendPong()
+        assertTrue("时钟应已同步就绪", rig.session.snapshot().clockReady)
+        // 模拟实测输出延迟 200ms（解码提前量 + 余量 40ms → 建议延迟至少 240ms）
+        rig.session.noteSinkLatencyUs(200_000L)
+        rig.sendAudio(0L, rig.now)
+        rig.sendAudio(1L, rig.now)
+        val stats = rig.tickAndGetStats()
+        assertTrue(
+            "STATS suggestedDelayMs 应计入输出延迟，实际 ${stats.suggestedDelayMs}",
+            stats.suggestedDelayMs >= 240,
+        )
     }
 }

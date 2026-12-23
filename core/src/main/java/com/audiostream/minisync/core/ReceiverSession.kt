@@ -36,6 +36,14 @@ class ReceiverSession(
     private val jitter: JitterBuffer = JitterBuffer(),
     /** 组播控制回调（join=true 加入组播组 / false 离开，group=0/port=0 表示复位）；由 SyncEngine 注入操作 UdpPort。 */
     private val onMulticastControl: (join: Boolean, groupId: Int, groupPort: Int) -> Unit = { _, _, _ -> },
+    /**
+     * 是否把本机实测输出延迟计入 STATS 建议延迟下限（默认关闭，保持主端既有行为不变）。
+     *
+     * - false：建议延迟下限仍为 maxTransit+90，与引入本开关之前完全一致；
+     * - true：旧设备（如 Android 5.1）音频输出通路延迟可达上百毫秒，若不计入下限，
+     *   发送端会把共享延迟 D 降到低于本机物理输出延迟，导致本机始终慢于其他接收端。
+     */
+    private val reportSinkLatencyInStats: Boolean = false,
 ) {
     /** 会话状态：连接中 → 已连接 → 重连中（重连成功后回到已连接）。 */
     enum class State(val displayName: String) {
@@ -607,7 +615,13 @@ class ReceiverSession(
         stats.setBufferedFrames(jitter.size())
         // STATS v2：先记录最近 RTT（ms，u16 范围），再结算窗口以携带 rttMs 与 multicastRxFrames
         stats.setRttMs((clockSync.rttUs() / 1000L).coerceIn(0L, 65535L).toInt())
-        val w = stats.endWindow(delayMs)
+        // 仅在开关打开时把实测输出延迟计入建议延迟下限（见 reportSinkLatencyInStats 说明）
+        val sinkLatencyMs = if (reportSinkLatencyInStats) {
+            (lastSinkLatencyUs / 1000L).coerceIn(0L, 500L).toInt()
+        } else {
+            0
+        }
+        val w = stats.endWindow(delayMs, sinkLatencyMs)
         lastWindowMaxTransitMs = w.maxTransitMs
         lastWindowJitterMs = w.jitterMs
         lastSuggestedDelayMs = w.suggestedDelayMs

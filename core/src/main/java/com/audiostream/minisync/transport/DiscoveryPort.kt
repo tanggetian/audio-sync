@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 发现端口（默认 57430）：接收/发送 BEACON 与 PROBE 广播。
  */
-class DiscoveryPort(private val bindPort: Int = UdpPort.DISCOVERY_PORT) {
+class DiscoveryPort(private val bindPort: Int = UdpConstants.DISCOVERY_PORT) {
     /** 保护 socket 生命周期与接收线程字段（start/stop）的互斥锁。 */
     private val lock = Any()
     /** 串行化底层 DatagramSocket.send，保证多线程发送互斥。 */
@@ -106,7 +106,7 @@ class DiscoveryPort(private val bindPort: Int = UdpPort.DISCOVERY_PORT) {
         val s = socket ?: return false
         if (length <= 0 || length > data.size) return false
         // 截断到协议单数据报上限，避免发送越界数据
-        val len = length.coerceAtMost(UdpPort.MAX_DATAGRAM)
+        val len = length.coerceAtMost(UdpConstants.MAX_DATAGRAM)
         return try {
             synchronized(sendLock) {
                 s.send(DatagramPacket(data, 0, len, target))
@@ -132,7 +132,7 @@ class DiscoveryPort(private val bindPort: Int = UdpPort.DISCOVERY_PORT) {
     /** 接收循环：阻塞收包并拷贝有效数据后回调 onPacket；停止或关闭 socket 时退出，单包回调异常不中断循环。 */
     private fun receiveLoop(s: DatagramSocket) {
         // 复用同一接收缓冲区，拷贝后再交给回调，避免下一轮收包覆盖数据
-        val buf = ByteArray(UdpPort.MAX_DATAGRAM)
+        val buf = ByteArray(UdpConstants.MAX_DATAGRAM)
         while (running) {
             try {
                 val dp = DatagramPacket(buf, buf.size)

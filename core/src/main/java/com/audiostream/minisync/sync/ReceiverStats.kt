@@ -12,10 +12,10 @@ import com.audiostream.minisync.core.SequenceGapDetector
  * 说明：孤立少量丢包（如组播正常零星丢帧）不能靠增大缓冲挽回，不应抬 D 导致延迟失控。
  */
 class ReceiverStats(
-    /** 建议延迟下限（ms），默认与 AdaptiveDelayController.MIN_DELAY_MS 一致。 */
-    private val minDelayMs: Int = AdaptiveDelayController.MIN_DELAY_MS,
-    /** 建议延迟上限（ms），默认与 AdaptiveDelayController.MAX_DELAY_MS 一致（3000ms）。 */
-    private val maxDelayMs: Int = AdaptiveDelayController.MAX_DELAY_MS,
+    /** 建议延迟下限（ms），与发送端自适应延迟下限一致。 */
+    private val minDelayMs: Int = MIN_DELAY_MS,
+    /** 建议延迟上限（ms），与发送端自适应延迟上限一致（3000ms）。 */
+    private val maxDelayMs: Int = MAX_DELAY_MS,
 ) {
     /** 一个统计窗口（1 秒）的结算结果，用于构造 STATS 包与 UI 展示。 */
     data class Window(
@@ -112,15 +112,29 @@ class ReceiverStats(
         winMulticastFrames = saturatingAdd(winMulticastFrames, count)
     }
 
-    /** 结算当前 1 秒窗口并重置窗口增量（累计值保留）。 */
+    /**
+     * 结算当前 1 秒窗口并重置窗口增量（累计值保留）。
+     * @param currentDelayMs 当前会话延迟 D（ms）
+     * @param sinkLatencyMs 本机播放输出端总延迟（ms，0 表示未知或低延迟设备）。
+     *   旧机（如 Android 5.1）音频输出通路延迟可能超过 100ms，必须计入建议延迟下限
+     *   （D ≥ 输出延迟 + 最大传输耗时 + 解码提前量 30ms + 调度余量 10ms），
+     *   否则发送端会把 D 降到低于旧机物理输出延迟，导致本机始终慢于其他接收端。
+     */
     @Synchronized
-    fun endWindow(currentDelayMs: Int): Window {
+    fun endWindow(currentDelayMs: Int, sinkLatencyMs: Int = 0): Window {
         val maxTransit = if (winHasTransit) winMaxTransitMs else 0
         val jitter = if (winHasTransit) (winMaxTransitMs - winMinTransitMs).coerceAtLeast(0) else 0
         var suggested = (maxTransit + 90).coerceIn(minDelayMs, maxDelayMs)
+        // 高输出延迟设备下限：maxTransit + 输出延迟 + 40ms（30ms 提前解码 + 10ms 调度余量）；
+        // 输出延迟 ≤ 50ms 时 maxTransit+90 已覆盖，保持原项目行为不变。
+        if (sinkLatencyMs > 0) {
+            val sink = sinkLatencyMs.coerceAtMost(MAX_SINK_LATENCY_MS)
+            val withSink = maxTransit + sink + SINK_MARGIN_MS
+            if (withSink > suggested) suggested = withSink
+        }
         if (winLate > 0 || winUnderruns > 0) {
             suggested = maxOf(suggested, currentDelayMs + 40)
-        } else if (winLoss >= AdaptiveDelayController.LOSS_RISE_THRESHOLD_FRAMES) {
+        } else if (winLoss >= LOSS_RISE_THRESHOLD_FRAMES) {
             suggested = maxOf(suggested, currentDelayMs + 20)
         }
         suggested = suggested.coerceIn(minDelayMs, maxDelayMs)
@@ -185,4 +199,18 @@ class ReceiverStats(
 
     private fun saturatingAdd(a: Long, b: Long): Long =
         if (b > Long.MAX_VALUE - a) Long.MAX_VALUE else a + b
+
+    /** 建议延迟上下限与成批丢包阈值（与发送端自适应延迟控制器保持一致）。 */
+    companion object {
+        /** 延迟下限（ms）。 */
+        const val MIN_DELAY_MS = 150
+        /** 延迟上限（ms）。 */
+        const val MAX_DELAY_MS = 3000
+        /** 单窗口丢包达到该帧数才建议抬升延迟，避免孤立少量丢包把延迟越抬越高。 */
+        const val LOSS_RISE_THRESHOLD_FRAMES = 3
+        /** 计入建议延迟下限的最大输出延迟（ms），与输出延迟补偿上限保持一致。 */
+        const val MAX_SINK_LATENCY_MS = 500
+        /** 高输出延迟设备下限中除输出延迟与传输耗时外的余量（ms）：30ms 解码提前量 + 10ms 调度余量。 */
+        const val SINK_MARGIN_MS = 40
+    }
 }

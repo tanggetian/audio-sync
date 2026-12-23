@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- :core 为纯逻辑库模块，不声明任何组件与权限 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

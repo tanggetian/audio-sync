@@ -433,9 +433,9 @@ class UdpPort(private val bindPort: Int) {
         /** 音频/控制流默认 UDP 端口。 */
         const val AUDIO_PORT = 57421
         /** 发现协议默认 UDP 端口。 */
-        const val DISCOVERY_PORT = 57430
+        const val DISCOVERY_PORT = UdpConstants.DISCOVERY_PORT
         /** 单个 UDP 数据报的最大字节数（收发缓冲按此尺寸分配）。 */
-        const val MAX_DATAGRAM = 2048
+        const val MAX_DATAGRAM = UdpConstants.MAX_DATAGRAM
         /** socket 收发缓冲区大小（字节）：无损 5ms 档约 200 包/秒，放大缓冲吸收调度与接收抖动。 */
         private const val BUFFER_SIZE = 256 * 1024
         /** fanout 队列容量（帧）；满时丢最旧帧并计入 droppedFrames。 */

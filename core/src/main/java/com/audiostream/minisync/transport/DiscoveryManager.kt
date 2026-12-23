@@ -18,7 +18,7 @@ import com.audiostream.minisync.core.Protocol
  */
 class DiscoveryManager(
     /** 发现端口绑定的本地端口；默认使用协议发现端口。 */
-    private val bindPort: Int = UdpPort.DISCOVERY_PORT,
+    private val bindPort: Int = UdpConstants.DISCOVERY_PORT,
     /** 单调时钟源（us）；默认系统单调时钟，测试可注入。 */
     private val clock: () -> Long = { MonotonicClock.nowUs() },
     /** 源列表变化回调；在 lock 内同步执行，实现方不应长时间阻塞或反向调用 stop。 */

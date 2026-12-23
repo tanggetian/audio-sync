@@ -22,4 +22,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "AudioSync"
+// :core —— 两个应用共用的协议与同步核心；:app 主端；:app-lite 轻量接收端（Android 5.1+）
+include(":core")
 include(":app")
+include(":app-lite")
