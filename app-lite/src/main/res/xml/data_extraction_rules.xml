@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 本应用不保存账号或敏感数据；禁用备份/设备迁移，仅保留本地设备 ID 与源地址偏好 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="syncl_device.xml" />
+        <exclude domain="sharedpref" path="syncl_ui.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="syncl_device.xml" />
+        <exclude domain="sharedpref" path="syncl_ui.xml" />
+    </device-transfer>
+</data-extraction-rules>
