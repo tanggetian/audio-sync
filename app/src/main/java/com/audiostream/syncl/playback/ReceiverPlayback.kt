@@ -79,8 +79,10 @@ class ReceiverPlayback(
     private var lastGeneration = -1
     // 上一轮 canPlay() 的结果：用于检测 可播放→不可播放 的边沿并复位状态
     private var canPlayLast = false
-    // 输出端延迟估计（微秒），定期从 AudioPlayer 刷新并上报给接收会话
+    // 本 tick 用于播放排程的有效输出延迟补偿（微秒，已按 D 留出提交提前量，避免启动阶段整批丢帧）
     private var sinkLatencyUs = 0L
+    // AudioPlayer 实测的输出端总延迟（微秒），定期刷新并上报给接收会话（用于建议延迟下限）
+    private var actualSinkLatencyUs = 0L
     // 上次刷新输出端延迟估计的时刻
     private var lastSinkUpdateUs = 0L
     // Opus 解码器重建退避截止时刻（超过重建限额或初始化失败后进入退避）
@@ -164,12 +166,15 @@ class ReceiverPlayback(
         // 确保播放器可用（缺失/停止时按看门狗重建），重建失败则本轮跳过
         val p = ensurePlayer(now) ?: return
 
-        // 低频刷新输出延迟估计并上报接收会话，用于时间轴与漂移校正
+        // 低频刷新输出延迟估计并上报接收会话，用于时间轴、建议延迟下限与漂移校正
         if (now - lastSinkUpdateUs >= SINK_LATENCY_REFRESH_US) {
             lastSinkUpdateUs = now
-            sinkLatencyUs = p.outputLatencyMs().coerceIn(0, MAX_OUTPUT_LATENCY_MS) * 1000L
-            receiver.noteSinkLatencyUs(sinkLatencyUs)
+            actualSinkLatencyUs = p.outputLatencyMs().coerceIn(0, MAX_OUTPUT_LATENCY_MS) * 1000L
+            receiver.noteSinkLatencyUs(actualSinkLatencyUs)
         }
+        // 有效补偿 = min(实测输出延迟, D - 30ms)：D 尚在抬升或小于旧机输出延迟时，先保证帧不被判迟到，
+        // 等发送端把 D 抬到位后自动使用完整输出延迟补偿，实现与发送端时间轴对齐。
+        sinkLatencyUs = effectiveSinkLatencyUs()
         // 将抖动缓冲/解码器/播放器的新增丢弃量同步到接收会话统计
         syncOverflowCounters(p)
 
@@ -484,9 +489,10 @@ class ReceiverPlayback(
             return null
         }
         player = p
-        sinkLatencyUs = p.outputLatencyMs().coerceIn(0, MAX_OUTPUT_LATENCY_MS) * 1000L
+        actualSinkLatencyUs = p.outputLatencyMs().coerceIn(0, MAX_OUTPUT_LATENCY_MS) * 1000L
+        sinkLatencyUs = effectiveSinkLatencyUs()
         lastSinkUpdateUs = now
-        receiver.noteSinkLatencyUs(sinkLatencyUs)
+        receiver.noteSinkLatencyUs(actualSinkLatencyUs)
         lastPlayerDrops = p.droppedFrames.get()
         reportError("")
         return p
@@ -554,6 +560,13 @@ class ReceiverPlayback(
             receiver.notePlaybackOverflowDrop(delta)
             lastPlayerDrops = curPlayer
         }
+    }
+
+    /** 计算本 tick 的有效输出延迟补偿（us）：实测值不超过 D - 提交提前量，避免启动/升 D 阶段把帧判为迟到。 */
+    private fun effectiveSinkLatencyUs(): Long {
+        if (actualSinkLatencyUs <= 0L) return 0L
+        val availableUs = receiver.delayUs() - MIN_SUBMIT_LEAD_US
+        return if (availableUs <= 0L) 0L else minOf(actualSinkLatencyUs, availableUs)
     }
 
     /** 移除重建时间窗口中已过期的记录，只保留最近 REBUILD_WINDOW_US 内的重建时间。 */
@@ -634,8 +647,10 @@ class ReceiverPlayback(
         private const val MAX_SILENCE_FILL_PER_TICK = 8
         // 输出端延迟估计的刷新周期（微秒）
         private const val SINK_LATENCY_REFRESH_US = 1_000_000L
-        // 输出延迟夹取上限（毫秒）
-        private const val MAX_OUTPUT_LATENCY_MS = 60
+        // 输出延迟夹取上限（毫秒）：旧机音频输出通路延迟可达数百毫秒，放宽至 500ms
+        private const val MAX_OUTPUT_LATENCY_MS = 500
+        // 提交提前量（微秒）：有效输出延迟补偿不超过 D - 该值，防止排程提交时刻早于采集时间导致整批帧被判迟到
+        private const val MIN_SUBMIT_LEAD_US = 30_000L
         // 重建窗口内允许的最大重建次数
         private const val MAX_REBUILDS = 2
         // 看门狗统计重建次数的时间窗口（微秒）

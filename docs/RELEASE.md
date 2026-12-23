@@ -15,12 +15,12 @@
 
 ```kotlin
 defaultConfig {
-    versionCode = 2      // 必须大于已发布版本，否则无法覆盖安装
-    versionName = "0.1.1"
+    versionCode = 3      // 必须大于已发布版本，否则无法覆盖安装
+    versionName = "0.1.2"
 }
 ```
 
-当前已发布版本为 0.1.0（`versionCode = 1`，协议 v2），已打标签 `v0.1.0`。下一个版本请更新版本号、构建、打标签并按需上传 APK；同时更新 `README.md` 版本信息与 `CHANGELOG.md` 的用户向简短条目（详细内部记录保留在本地 `.internal/`，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
+当前已发布版本为 0.1.1（`versionCode = 2`，协议 v2，修复 Android 5.1 旧机输出延迟补偿），已打标签 `v0.1.1`；0.1.0（`versionCode = 1`）为初版。下一个版本请更新版本号、构建、打标签并按需上传 APK；同时更新 `README.md` 版本信息与 `CHANGELOG.md` 的用户向简短条目（详细内部记录保留在本地 `.internal/`，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
 
 ## 3. 构建与验证
 
@@ -40,8 +40,8 @@ defaultConfig {
 & "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app\build\outputs\apk\release\app-release.apk"
 # 若 aapt2/aapt 对中文路径报 Illegal byte sequence，可先复制到纯 ASCII 临时目录再检查
 & "$env:ANDROID_HOME\build-tools\34.0.0\aapt.exe" dump badging "app\build\outputs\apk\release\app-release.apk"
-Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-L-v0.1.1.apk" -Force
-Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v0.1.1.apk"
+Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-L-v0.1.2.apk" -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v0.1.2.apk"
 ```
 
 把文件大小与 SHA256 记入 `CHANGELOG.md`（或 Release 说明）。
@@ -53,8 +53,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v0.1.1.apk"
 ```powershell
 # 只暂存需要发布/公开的文件，不要把本地未跟踪文档、dist/、keystore/、.internal/ 等带入
 git add app/build.gradle.kts CHANGELOG.md README.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/RELEASE.md
-git commit -m "release: v0.1.1"
-git tag -a v0.1.1 -m "音频同步 L v0.1.1"
+git commit -m "release: v0.1.2"
+git tag -a v0.1.2 -m "音频同步 L v0.1.2"
 git log --oneline --decorate -5
 ```
 
@@ -69,7 +69,7 @@ git push origin main --tags
 在 GitHub 仓库页面（Releases → Draft a new release）创建 Release，并把 APK 作为附件上传（`dist/` 不入库，用户从 Release 下载）。也可以在配置 `gh` 后使用：
 
 ```powershell
-gh release create v0.1.1 "dist\audio-sync-L-v0.1.1.apk#audio-sync-L-v0.1.1.apk" --title "音频同步 L v0.1.1" --notes "0.1.1 更新说明（从 CHANGELOG.md 摘录）"
+gh release create v0.1.2 "dist\audio-sync-L-v0.1.2.apk#audio-sync-L-v0.1.2.apk" --title "音频同步 L v0.1.2" --notes "0.1.2 更新说明（从 CHANGELOG.md 摘录）"
 ```
 
 - Release 说明使用用户向 `CHANGELOG.md` 的简短摘要；涉及协议/兼容性（需发送端为「音频同步」1.1.x，仅接收端）时在说明中明确提示。

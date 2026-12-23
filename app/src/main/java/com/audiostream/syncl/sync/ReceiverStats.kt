@@ -112,12 +112,26 @@ class ReceiverStats(
         winMulticastFrames = saturatingAdd(winMulticastFrames, count)
     }
 
-    /** 结算当前 1 秒窗口并重置窗口增量（累计值保留）。 */
+    /**
+     * 结算当前 1 秒窗口并重置窗口增量（累计值保留）。
+     * @param currentDelayMs 当前会话延迟 D（ms）
+     * @param sinkLatencyMs 本机播放输出端总延迟（ms，0 表示未知或低延迟设备）。
+     *   旧机（如 Android 5.1）音频输出通路延迟可能超过 100ms，必须计入建议延迟下限
+     *   （D ≥ 输出延迟 + 最大传输耗时 + 解码提前量 30ms + 调度余量 10ms），
+     *   否则发送端会把 D 降到低于旧机物理输出延迟，导致本机始终慢于其他接收端。
+     */
     @Synchronized
-    fun endWindow(currentDelayMs: Int): Window {
+    fun endWindow(currentDelayMs: Int, sinkLatencyMs: Int = 0): Window {
         val maxTransit = if (winHasTransit) winMaxTransitMs else 0
         val jitter = if (winHasTransit) (winMaxTransitMs - winMinTransitMs).coerceAtLeast(0) else 0
         var suggested = (maxTransit + 90).coerceIn(minDelayMs, maxDelayMs)
+        // 高输出延迟设备下限：maxTransit + 输出延迟 + 40ms（30ms 提前解码 + 10ms 调度余量）；
+        // 输出延迟 ≤ 50ms 时 maxTransit+90 已覆盖，保持原项目行为不变。
+        if (sinkLatencyMs > 0) {
+            val sink = sinkLatencyMs.coerceAtMost(MAX_SINK_LATENCY_MS)
+            val withSink = maxTransit + sink + SINK_MARGIN_MS
+            if (withSink > suggested) suggested = withSink
+        }
         if (winLate > 0 || winUnderruns > 0) {
             suggested = maxOf(suggested, currentDelayMs + 40)
         } else if (winLoss >= LOSS_RISE_THRESHOLD_FRAMES) {
@@ -194,5 +208,9 @@ class ReceiverStats(
         const val MAX_DELAY_MS = 3000
         /** 单窗口丢包达到该帧数才建议抬升延迟，避免孤立少量丢包把延迟越抬越高。 */
         const val LOSS_RISE_THRESHOLD_FRAMES = 3
+        /** 计入建议延迟下限的最大输出延迟（ms），与输出延迟补偿上限保持一致。 */
+        const val MAX_SINK_LATENCY_MS = 500
+        /** 高输出延迟设备下限中除输出延迟与传输耗时外的余量（ms）：30ms 解码提前量 + 10ms 调度余量。 */
+        const val SINK_MARGIN_MS = 40
     }
 }

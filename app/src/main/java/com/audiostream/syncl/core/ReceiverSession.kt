@@ -607,7 +607,10 @@ class ReceiverSession(
         stats.setBufferedFrames(jitter.size())
         // STATS v2：先记录最近 RTT（ms，u16 范围），再结算窗口以携带 rttMs 与 multicastRxFrames
         stats.setRttMs((clockSync.rttUs() / 1000L).coerceIn(0L, 65535L).toInt())
-        val w = stats.endWindow(delayMs)
+        // 将播放端实测输出延迟计入建议延迟下限：Android 5.1 旧机音频通路延迟高，
+        // 若不计入，发送端会把 D 降回 150ms 左右，旧机因物理输出延迟无法对齐而始终慢于其他设备。
+        val sinkLatencyMs = (lastSinkLatencyUs / 1000L).coerceIn(0L, 500L).toInt()
+        val w = stats.endWindow(delayMs, sinkLatencyMs)
         lastWindowMaxTransitMs = w.maxTransitMs
         lastWindowJitterMs = w.jitterMs
         lastSuggestedDelayMs = w.suggestedDelayMs

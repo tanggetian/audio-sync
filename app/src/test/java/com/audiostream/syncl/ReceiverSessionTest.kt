@@ -270,6 +270,23 @@ class ReceiverSessionTest {
     }
 
     @Test
+    fun statsSuggestedDelay_includesMeasuredOutputLatency() {
+        val rig = Rig()
+        rig.connect()
+        rig.sendPong()
+        rig.now += 60_000L
+        rig.session.onTick(rig.now)
+        rig.sendPong()
+        assertTrue("时钟应已同步就绪", rig.session.snapshot().clockReady)
+        // 模拟 Android 5.1 旧机实测输出延迟 200ms（解码提前量+余量 40ms → 建议延迟至少 240ms）
+        rig.session.noteSinkLatencyUs(200_000L)
+        rig.sendAudio(0L, rig.now)
+        rig.sendAudio(1L, rig.now)
+        val stats = rig.tickAndGetStats()
+        assertTrue("STATS suggestedDelayMs 应计入输出延迟，实际 ${stats.suggestedDelayMs}", stats.suggestedDelayMs >= 240)
+    }
+
+    @Test
     fun playbackCounters_updatePlayedLateOverflow() {
         val rig = Rig()
         rig.connect()

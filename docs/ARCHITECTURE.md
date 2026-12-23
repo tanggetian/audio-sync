@@ -8,13 +8,13 @@
 - `core/`：协议 v2（`Protocol.kt`）、发现编解码（`Discovery.kt`）、接收端会话状态机（`ReceiverSession.kt`）、传输枚举、单调时钟、日志门面、序号缺口检测。
 - `sync/`：时钟同步（`ClockSync`）、抖动缓冲（`JitterBuffer`）、播放时间轴（`PlaybackTimeline`）、漂移调度（`PlaybackScheduler`）、流式重采样（`StreamResampler`）、统计与建议延迟（`ReceiverStats`）。
 - `codec/`：Opus CSD 构造（`OpusHeaders`）、MediaCodec Opus 解码（`OpusDecoder`）、IMA ADPCM 解码（`AdpcmDecoder`）。
-- `playback/`：`AudioPlayer`（AudioTrack 封装与变速输出）、`ReceiverPlayback`（解码/调度/隐蔽/看门狗）、`PcmConceal`。
+- `playback/`：`AudioPlayer`（AudioTrack 封装与变速输出）、`ReceiverPlayback`（解码/调度/隐蔽/看门狗）、`PcmConceal`、`OutputLatencyPolicy`（输出延迟上限与旧系统回退估算）。
 - `transport/`：`UdpPort`（仅接收端所需的收包 + 控制包发送 + 组播加入/离开）、`DiscoveryPort`、`DiscoveryManager`。
 - `receiver/`：`ReceiverEngine`（Android 侧编排）、`ReceiverStatus`、`ReceiverRuntime`（进程内状态总线）。
 - `service/`：`ReceiverService` 前台服务（唤醒 / Wi-Fi / 组播锁、常驻通知与停止动作）。
 - `compat/`：`Api26` / `Api29` / `Api33` 高版本 API 隔离对象。
 - 根包：`MainActivity`（纯原生 View 界面）、`SynclApp`（安装日志后端）。
-- `app/src/test/`：纯 JVM 单元测试（12 个测试类、108 项）。
+- `app/src/test/`：纯 JVM 单元测试（13 个测试类、113 项）。
 
 ## 协议概要（版本 2，兼容「音频同步」1.1.x）
 
@@ -80,7 +80,7 @@
 
 - 按 seq 升序插入、同 seq 去重；容量与序号跳变上限按帧时长配置（20ms 档 220 帧/500，5ms 档 800 帧/2000）；满则丢最旧。
 - 延迟 D 范围 150–3000ms，初值 160ms，由发送端统一下发；`SET_DELAY` / PONG / HELLO_ACK 携带 D/epoch，忽略旧 epoch；D 减小时丢弃已过期帧（不计迟到），D 增大时短暂抑制欠载统计。
-- 每秒 STATS：`suggestedDelayMs = clamp(maxTransitMs + 90, 150, 3000)`；本窗口有迟到/欠载取 `max(suggested, D+40)`，否则成批丢包（≥3 帧）取 `max(suggested, D+20)`；发送端据此抬升/回落 D。
+- 每秒 STATS：基础 `suggestedDelayMs = clamp(maxTransitMs + 90, 150, 3000)`；若接收端报告了输出端总延迟 `sinkLatencyMs`（>0），再取 `max(suggested, maxTransitMs + min(sinkLatencyMs, 500) + 40)` 作为旧机/高输出延迟设备的下限（40ms = 30ms 解码提前量 + 10ms 调度余量；`sinkLatencyMs ≤ 50ms` 时基础公式已覆盖，行为与原项目一致）；本窗口有迟到/欠载取 `max(suggested, D+40)`，否则成批丢包（≥3 帧）取 `max(suggested, D+20)`；发送端据此抬升/回落 D。这样旧机的物理输出延迟会被计入 D，避免发送端把 D 降到低于旧机输出延迟而使其始终慢于其他接收端。
 
 ### 播放管线（`ReceiverPlayback` + `AudioPlayer`）
 
@@ -91,11 +91,18 @@
 
 ## Android 5.1（API 22）适配
 
-- **UI 与依赖**：`minSdk=22`、`targetSdk=34`、`compileSdk=34`；纯原生 `Activity` + View + XML，不引入 AndroidX / Compose，仅依赖 Kotlin 标准库；正式包 R8 裁剪后约 113 KB。
+- **UI 与依赖**：`minSdk=22`、`targetSdk=34`、`compileSdk=34`；纯原生 `Activity` + View + XML，不引入 AndroidX / Compose，仅依赖 Kotlin 标准库；正式包 R8 裁剪后约 114 KB。
 - **AudioTrack**：
   - API 26+：`AudioTrack.Builder` + `PERFORMANCE_MODE_LOW_LATENCY`（隔离在 `AudioPlayer.Api26AudioTrack`）；
   - API 22–25：使用 API 21 引入的 `AudioTrack(AudioAttributes, AudioFormat, bufferSize, MODE_STREAM, 0)` 构造，不调用旧系统没有的 Builder / 性能模式方法；
-  - `getBufferSizeInFrames()` 是 API 23+，仅在 `SDK_INT >= 23` 时查询（仅日志）；缓冲大小取 `max(目标帧数, getMinBufferSize)`；输出延迟使用 API 17+ 的 `AudioManager.getProperty("android.media.property.OUTPUT_LATENCY")` 并限制在 0–60ms。
+  - `getBufferSizeInFrames()` 是 API 23+，仅在 `SDK_INT >= 23` 时查询；API 22 用请求缓冲字节数换算采样帧（回退估算缓冲时长）；缓冲大小取 `max(目标帧数, getMinBufferSize)`。
+  - **系统基础输出延迟测量与补偿（v0.1.1 修复旧机延迟关键）**：
+    - 语义与 `AudioManager.PROPERTY_OUTPUT_LATENCY` 一致（系统/硬件输出延迟 `afLatency`，不含应用层排队）；补偿上限由原 60ms 放宽至 **500ms**；
+    - `AudioPlayer.queryOutputLatencyMs(context)`：先读 `AudioManager.getProperty("android.media.property.OUTPUT_LATENCY")`；若缺失或为 0（Android 5.1 模拟器实测该属性为 0），API 28 以下再反射隐藏方法 `AudioManager.getOutputLatency(STREAM_MUSIC)`（底层同样取 `afLatency`，模拟器实测 20ms）；
+    - 播放后 `AudioPlayer.measureOutputLatencyMs` 在 API 22–27 且基础延迟仍不可得时，反射隐藏 `AudioTrack.getLatency()`（AOSP = `afLatency` + AudioTrack 缓冲容量时长），减去缓冲时长估算基础延迟；仍失败则以缓冲时长兜底（`OutputLatencyPolicy.legacyFallbackMs`）；API 28+ 隐藏 API 受限，只使用基础延迟；
+    - 播放排程：`ReceiverPlayback` 每秒从 `AudioPlayer.outputLatencyMs()` 刷新并上报 `ReceiverSession.noteSinkLatencyUs`（用于建议延迟下限），本 tick 有效补偿取 `min(实测基础延迟, D − 30ms)`——D 尚在抬升或小于旧机输出延迟时先限制补偿量，避免排程提交时刻早于采集时间导致整批帧被判迟到丢弃；D 被发送端抬升到位后自动使用完整输出延迟补偿；
+    - 为什么计入建议延迟：旧机基础延迟可能高于发送端初始 D=160ms 或高于发送端慢降下限，若不把输出延迟上报到 `suggestedDelayMs` 下限，发送端会把 D 降回 150ms 左右，旧机物理输出延迟无法被补偿而始终慢于其他接收端；新下限为 `maxTransit + 基础输出延迟 + 40ms`（基础延迟 ≤ 50ms 时保持原 `maxTransit+90` 行为）；
+    - 单测覆盖：`OutputLatencyPolicyTest`（夹取/回退估算/缓冲帧换算）、`ReceiverStatsTest.highSinkLatency_raisesSuggestedDelayFloor`、`ReceiverSessionTest.statsSuggestedDelay_includesMeasuredOutputLatency`。
 - **Opus 解码（`OpusDecoder` + `OpusHeaders`）**：
   - API 29+：沿用「音频同步」验证过的 AOPUS 统一 CSD（`csd-0` = AOPUSHDR/OpusHead(预跳 312)/AOPUSDLY(6.5ms)/AOPUSPRL(80ms)）+ `KEY_ENCODER_DELAY`，输出 PTS 取 MediaCodec 继承的输入采集时间戳，0 字节输出忽略。
   - API 22–28：旧系统 `OMX.google.opus.decoder` 使用标准 CSD——`csd-0` = 纯 OpusHead（pre-skip 置 0）、`csd-1`/`csd-2` = 8 字节小端 0；若配置失败回退仅 `csd-0`。旧解码器输出 PTS 行为因 ROM 而异，输入时间戳用 FIFO 与输出帧一一映射（每个 20ms 裸 Opus 包输出一帧 3840 字节 PCM），不依赖旧 PTS 实现；零字节输出不消耗 FIFO。
@@ -108,11 +115,12 @@
 
 ## 测试与验证
 
-- **纯 JVM 单元测试**：12 个测试类、108 项，覆盖协议编解码、发现、时钟同步、抖动缓冲、播放时间轴/调度、重采样、统计与建议延迟、ADPCM 解码、丢包隐蔽、Opus CSD 头、接收会话状态机与真实 UDP 回环（假源端握手 → 时钟同步 → 音频入缓冲 → 取出）。
+- **纯 JVM 单元测试**：13 个测试类、113 项，覆盖协议编解码、发现、时钟同步、抖动缓冲、播放时间轴/调度、重采样、统计与建议延迟、输出延迟策略、ADPCM 解码、丢包隐蔽、Opus CSD 头、接收会话状态机与真实 UDP 回环（假源端握手 → 时钟同步 → 音频入缓冲 → 取出）。
 - **Android 5.1（API 22）模拟器冒烟**：
   - debug 与 release 包均可安装运行，主界面在 1080×1920 屏幕上显示正常，状态卡、地址输入、自动发现与信息区完整；
   - 使用宿主机假源端（协议 v2，Ogg/Opus 解出的 20ms 裸帧）经 10.0.2.2→57421 完成 HELLO/HELLO_ACK、PING/PONG、AUDIO、STATS、SET_DELAY 与断流重连；
   - 日志确认 `OpusDecoder: Opus 解码器就绪（标准 CSD）`、`AudioPlayer: AudioTrack 就绪`、`ClockSync` 样本正常；界面显示「已连接 · 同步中」、`Opus · 256 kbps · 20 ms`、`单播（策略：自动）`，收帧/播帧持续增长且无崩溃；
+  - 输出延迟实测（v0.1.1）：Android 5.1 模拟器上 `AudioManager.OUTPUT_LATENCY` 属性返回 0ms（旧版因此完全没有输出延迟补偿），回退隐藏 `AudioManager.getOutputLatency(STREAM_MUSIC)` 得 20ms 基础延迟；隐藏 `AudioTrack.getLatency()` 得 89ms（含约 47ms AudioTrack 缓冲）；v0.1.1 采用 20ms 基础延迟补偿，并在 D 不足时限制有效补偿防止整批帧被判迟到；
   - 模拟器音频输出时钟不稳定（AudioFlinger 输出 44.1kHz 重采样及宿主音频后端间歇阻塞导致 `lateFrames` 偏高、D 被抬升），因此**真机听感、同步误差与长时间稳定性仍需真机复验**；协议、解码与播放提交链路已在模拟器上确认工作。
 
 ## 真机验收清单（建议）

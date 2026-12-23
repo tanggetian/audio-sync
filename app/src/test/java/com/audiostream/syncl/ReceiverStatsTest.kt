@@ -160,6 +160,28 @@ class ReceiverStatsTest {
     }
 
     @Test
+    fun highSinkLatency_raisesSuggestedDelayFloor() {
+        val s = ReceiverStats()
+        s.onAudioArrived(10)
+        // 输出延迟 40ms 时仍走原公式 maxTransit+90，保持旧设备/现代设备原行为
+        assertEquals(150, s.endWindow(currentDelayMs = 160, sinkLatencyMs = 40).suggestedDelayMs)
+        // 旧机输出延迟 200ms：建议 D ≥ 10 + 200 + 40 = 250，避免发送端把 D 降到低于物理输出延迟
+        s.onAudioArrived(10)
+        assertEquals(250, s.endWindow(currentDelayMs = 160, sinkLatencyMs = 200).suggestedDelayMs)
+        // 高传输耗时与高输出延迟叠加
+        s.onAudioArrived(100)
+        assertEquals(340, s.endWindow(currentDelayMs = 160, sinkLatencyMs = 200).suggestedDelayMs)
+        // 异常大的输出延迟按 500ms 封顶
+        s.onAudioArrived(10)
+        assertEquals(550, s.endWindow(currentDelayMs = 160, sinkLatencyMs = 5000).suggestedDelayMs)
+        // 与 late/underrun 的 D+40 规则同时存在时取较大值
+        val s2 = ReceiverStats()
+        s2.onAudioArrived(10)
+        s2.onLateFrames(1)
+        assertEquals(280, s2.endWindow(currentDelayMs = 240, sinkLatencyMs = 200).suggestedDelayMs)
+    }
+
+    @Test
     fun reset_clearsEverything() {
         val s = ReceiverStats()
         s.onAudioArrived(200)
