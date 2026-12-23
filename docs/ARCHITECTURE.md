@@ -92,21 +92,23 @@
   - `HIGH` 高：Opus 384kbps，20ms；
   - `STANDARD` 标准：Opus 256kbps，20ms；
   - `LOW` 省流：Opus 128kbps，20ms。
+- **采集时间戳**：`SystemAudioCapture` 读满整帧后使用样本时钟单调时间戳（首帧对齐墙钟，之后严格每帧 +20ms；与墙钟偏差超过 200ms 才重新对齐），避免采集线程读抖动造成相邻 20ms 帧时间戳重叠/回退；PCM 子帧在其基础上 `+i×5ms`，时间戳严格单调递增。
 - **发送端编码**：
+  - 采集队列容量：PCM 5ms 档 80 子帧（约 400ms，编码循环 1ms 喂入），其他档 16 帧（编码循环 2ms）；队满丢最旧并计 `captureDropped`；
   - 无损档创建 `RawPcmCodec`（不压缩、不缓存跨帧状态，输出队列上限 8 帧，丢弃计 `outputBacklogDropped`）；`SourcePipeline` 负责把每个 20ms 采集帧（3840B）拆成最多 4 个 960B 子帧，逐个 feed 并打时间戳 `captureTsUs + i * 5ms`，不足 960B 的残片不产出；
   - 其余档创建 `OpusEncoder`（期望帧长固定 20ms），码率尝试顺序 `requested → 256k（仅当低于请求时）→ 96k`：384k→[384,256,96]、256k→[256,96]、128k→[128,96]；每个候选先尝试高质量 VBR（complexity=10）配置，失败再尝试基础配置；全部候选失败则 `SourcePipeline` 释放并回退 `AdpcmAudioCodec`（384kbps）；
   - 运行中编码器异常释放重建一次，再失败切 ADPCM；界面显示的编码名/码率/帧时长取实际生效值（回退后显示实际码率，如 256/96/ADPCM 384）。
-- **发送队列**：扇出队列容量 32 帧，满丢最旧并计 `droppedFrames`；单播时源端按 `activeTargets` 逐目标单播，组播模式只发一份；AUDIO 包 flags 按编码器实际类型标记（PCM→bit1，ADPCM→bit0，Opus→0）。
+- **发送队列**：扇出队列容量 64 帧，满丢最旧并计 `droppedFrames`；无活跃接收端时所有模式丢弃音频帧；单播时源端按 `activeTargets` 逐目标单播，组播模式只发一份；AUDIO 包 flags 按编码器实际类型标记（PCM→bit1，ADPCM→bit0，Opus→0）。
 - **接收端时钟同步**：NTP 公式 `offset = ((t2 − t1) + (t3 − t4)) / 2`，仅接受 RTT ≤ 1000ms 样本（常态上限 200ms；启动阶段连续 2 次因 RTT 超限被拒且尚未就绪时放宽到 1000ms 完成粗同步），最近 7 个样本取中位数并一阶平滑，2 个有效样本即可调度，>150ms 异常跳变丢弃；有效样本会打断连续超限计数。
 - **抖动缓冲**：容量与序号跳变上限按协商帧时长配置（`JitterBuffer.configure`，新会话时清空缓冲并重置序号高水位）：
   - `maxFrames = max(220, ceil(4000ms / 帧时长))`：20ms 档 220 帧（≈4.4s，覆盖 3000ms 最大延迟与抖动余量），5ms 档 800 帧（≈4s）；
   - `maxSeqJump = max(500, 10_000ms / 帧时长)`：20ms 档 500 帧，5ms 档 2000 帧；
-  - 按采集时间排序去重，拒绝越界/跳变异常序号，满则丢最旧（保新弃旧）；迟到容差 80ms；启动/重连执行快速对齐，快速对齐与 D 减小丢弃的过期帧只计 `expiredDrops` 不计迟到帧。
-- **播放管线（`ReceiverPlayback`）**：4ms 循环，帧格式参数按 `receiver.frameDurationMs()` 派生（5ms 或 20ms，其他值回落 20ms；帧长变化时清空状态并重建播放器）：
-  - 提前约 30ms 解码 → low-latency AudioTrack（USAGE_MEDIA、FLAG_LOW_LATENCY）；
-  - readyQueue 容量：20ms 档 8 帧、5ms 档 40 帧；提交节流：20ms 档 ≥15ms、5ms 档 ≥4ms；欠载静音补帧提交间隔等于单帧时长（20ms/5ms），静音帧大小随帧字节数（3840B/960B）；
+  - 按 **seq 升序**排序（seq 为发送端递增的真实播放顺序；captureTs 仅用于播放排程，不作为排序键，避免采集时间戳抖动/重叠打乱顺序），同 seq 去重；拒绝越界/跳变异常序号，满则丢最旧（保新弃旧）；迟到容差 80ms；启动/重连执行快速对齐，快速对齐与 D 减小丢弃的过期帧只计 `expiredDrops` 不计迟到帧。
+- **播放管线（`ReceiverPlayback`）**：5ms 档 2ms、20ms 档 4ms 循环，帧格式参数按 `receiver.frameDurationMs()` 派生（5ms 或 20ms，其他值回落 20ms；帧长变化时清空状态并重建播放器）：
+  - 提前约 30ms 解码 → low-latency AudioTrack（USAGE_MEDIA、FLAG_LOW_LATENCY）；每轮可批量取出并提交多个到期帧（单轮最多 16 帧），避免 5ms 档 200 帧/秒受单帧/轮限制；
+  - readyQueue 容量：20ms 档 8 帧、5ms 档 40 帧；提交节流：20ms 档 ≥15ms、5ms 档不节流（按到期时刻批量提交并由播放器队列深度限流）；播放器队列容量 20ms 档 4 帧、5ms 档 8 帧，背压阈值 20ms 档 2 帧、5ms 档 6 帧；欠载静音补帧提交间隔等于单帧时长（20ms/5ms），并按时间差补齐欠下的静音帧，静音帧大小随帧字节数（3840B/960B）；
   - ≥30ms 偏差时以 ±0.1% 连续相位线性重采样做漂移校正；欠载时略微放慢、播放队列积压时略微加快（双向 ±0.0002）；无帧可播时补静音并计欠载；解码输出/播放器队列/就绪队列/抖动缓冲溢出丢弃均计入迟到统计；「已播放帧」按实际提交播放器计数。
-  - **PCM 直通与丢包隐蔽**：flags 含 bit1 时跳过解码直接入 readyQueue；若与上一帧序号不连续，按缺口帧数（最多 8 帧）用 `PcmConceal` 生成隐蔽帧，时间戳按 `frame.captureTsUs − missing × frameDurationUs + (i−1) × frameDurationUs` 回推：第 1 帧 ×1/4（16bit 样本算术右移 2 位）、第 2 帧 ×1/16（右移 4 位）、第 3–8 帧静音；超过 8 帧的缺口只补 8 帧（40ms）。快速对齐/会话重置/帧长变化时清空 PCM 连续性状态，避免补出虚假隐蔽帧。
+  - **统一丢包隐蔽（PCM / Opus / ADPCM 通用）**：从抖动缓冲取出的帧若与上一帧 seq 不连续，按缺口帧数（最多 8 帧）用 `PcmConceal` 生成隐蔽帧并插入 readyQueue，时间戳按 `frame.captureTsUs − missing × frameDurationUs + (i−1) × frameDurationUs` 回推：第 1 帧 ×1/4（16bit 样本算术右移 2 位）、第 2 帧 ×1/16（右移 4 位）、第 3–8 帧静音；超过 8 帧的缺口只补 8 帧（PCM 40ms / 20ms 档 160ms）。PCM 直通（flags bit1）仅跳过解码直接入 readyQueue；快速对齐/会话重置/帧长变化时清空连续性状态，避免补出虚假隐蔽帧。
 - **看门狗**：AudioPlayer / OpusDecoder 异常自动重建（5s 内最多 2 次，超限退避 500ms 并报错）。
 
 ## 会话级自适应延迟
@@ -117,11 +119,11 @@
   - `maxTransitMs`：本窗口 AUDIO 帧 `(到达本地时刻 − (captureTsUs − offset))` 的最大值；
   - `jitterMs`：相对窗口最小值的最大偏离；
   - `lateFrames` / `lossFrames` / `underruns` / `bufferedFrames` / `rttMs` / `multicastRxFrames`；
-  - `suggestedDelayMs = clamp(maxTransitMs + 90, 150, 3000)`；若本窗口 `lateFrames > 0` 或 `underruns > 0`，取 `max(suggestedDelayMs, 当前 D + 40)`；否则若 `lossFrames > 0`，取 `max(suggestedDelayMs, 当前 D + 20)`；最终再钳制到 150..3000。
-- 源端 `SourceSession` 每 1s 评估一次（`EVAL_INTERVAL_US`），聚合活跃接收端报告取最差：任一报告有迟到/欠载/丢包或建议值 > 当前 D 时使用当前 D 变更后的新鲜报告；否则要求全部活跃接收端都有新鲜报告，否则传空报告（仅重置慢降计时，不改 D）。
+  - `suggestedDelayMs = clamp(maxTransitMs + 90, 150, 3000)`；若本窗口 `lateFrames > 0` 或 `underruns > 0`，取 `max(suggestedDelayMs, 当前 D + 40)`；否则若 `lossFrames ≥ 3`（成批丢包），取 `max(suggestedDelayMs, 当前 D + 20)`；最终再钳制到 150..3000。孤立少量丢包（<3 帧/窗口）不抬 D。
+- 源端 `SourceSession` 每 1s 评估一次（`EVAL_INTERVAL_US`），聚合活跃接收端报告取最差：任一报告有迟到/欠载、成批丢包（≥3 帧）或建议值 > 当前 D 时使用当前 D 变更后的新鲜报告；否则要求全部活跃接收端都有新鲜报告，否则传空报告（仅重置慢降计时，不改 D）。
 - 源端 `AdaptiveDelayController` 决策：
-  - **快升**：`needed = max(suggested, 有迟到/欠载 ? D+40 : 有丢包 ? D+20 : 0)`，`needed > D` 且距上次抬升 ≥1s → `newD = min(3000, min(needed, D+40))` 立即生效，epoch+1（每秒最多抬一次，从 160ms 升到 3000ms 最多约 71 秒）；被 1s 限流时保持 D 并重置慢降计时；
-  - **两段式慢降**：所有接收端 `suggested ≤ max(150, D − 60)` 且迟到/欠载/丢包均为 0 时开始计时：
+  - **快升**：`needed = max(suggested, 有迟到/欠载 ? D+40 : 窗口聚合 lossFrames≥3 ? D+20 : 0)`，`needed > D` 且距上次抬升 ≥1s → `newD = min(3000, min(needed, D+40))` 立即生效，epoch+1（每秒最多抬一次，从 160ms 升到 3000ms 最多约 71 秒）；被 1s 限流时保持 D 并重置慢降计时；
+  - **两段式慢降**：所有接收端 `suggested ≤ max(150, D − 60)` 且迟到/欠载为 0、无成批丢包（阈值 3 帧）时开始计时（孤立零星丢包不阻断慢降）：
     - 首次（或任何打断后）连续干净满 **9 秒** → `newD = max(150, D − 20)`，epoch+1，进入连续慢降阶段；
     - 连续慢降阶段中保持干净，每 **3 秒** 再降 20ms，epoch+1；
     - 一旦出现脏/低/缺失报告或被快升打断，重置计时并要求重新连续 9 秒；到达 150ms 下限后也重新按 9 秒计时；
