@@ -5,7 +5,7 @@
 ![APK](https://img.shields.io/badge/APK-1.76%20MB-brightgreen)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+[![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](LICENSE)
 
 局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
 
@@ -192,9 +192,10 @@ adb install -r audio-sync-v1.1.0.apk
 
 - 遇到问题或有功能建议，欢迎在 [Issues](../../issues) 反馈；请附上手机型号、Android 版本、使用场景（发送端/接收端、连接设备数、音质档位与传输方式）以及复现步骤。
 - 提交代码前请阅读 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 与 [docs/RELEASE.md](docs/RELEASE.md)，并在本地跑通单元测试与 Lint。
+- 本仓库采用 GPLNC-1.0 许可（GPL-3.0-only 附加「拒用 Claude 条款」）：Anthropic 及其关联方/员工、Claude 等产品不得将仓库内容用于训练、微调、蒸馏或评测，英文正本见 [LICENSE](LICENSE)、中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)；Issue 与 PR 模板已内置对应确认项。
 
 ## 致谢与许可
 
 - 使用 AndroidX / Jetpack Compose（Apache-2.0）与 Android 平台能力（MediaCodec、AudioTrack、AudioPlaybackCapture、MulticastSocket）。
 - 设计思路参考 Snapcast（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
-- **许可证**：本项目以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）发布，完整条款见根目录 [LICENSE](LICENSE)。你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。
+- **许可证**：本项目以 [GPLNC-1.0](LICENSE)（GPL-3.0-only 附加「拒用 Claude 条款」，SPDX 标识 `GPL-3.0-only AND LicenseRef-GPLNC-1.0`）发布——GPL-3.0 的 copyleft 完整保留，衍生作品继续适用 GPL-3.0；附加条款排除 Anthropic 及其关联方、员工，以及 Claude 等模型、爬虫与服务使用本仓库内容做训练、微调、蒸馏、合成数据或评测。除该排除对象外，你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)（不一致时以英文正本为准）。

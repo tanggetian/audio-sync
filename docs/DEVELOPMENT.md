@@ -70,4 +70,4 @@
 - `CHANGELOG.md`：面向用户的更新日志，每个版本保持简短。
 - `docs/ARCHITECTURE.md`：协议、算法、状态机、指标与真机验收清单等开发参考。
 - `docs/RELEASE.md`：发布步骤与检查项。
-- 本项目采用 GPL-3.0 许可证（见根目录 `LICENSE`），分发与修改需遵守 GPLv3 条款。
+- 本项目采用 GPLNC-1.0 许可（GPL-3.0-only 附加「拒用 Claude 条款」，见根目录 `LICENSE` 与中文译本 `LICENSE.zh-CN`），分发与修改需遵守该许可条款。

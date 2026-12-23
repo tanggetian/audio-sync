@@ -72,7 +72,7 @@ gh release create v1.1.1 "dist\audio-sync-v1.1.1.apk#audio-sync-v1.1.1.apk" --ti
 - Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）；涉及协议变更或兼容性要求（如 1.1 不兼容 1.0、需全部设备升级、无损带宽与组播条件）时在 Release 说明中明确提示。
 - 同步更新 README 顶部版本徽章、APK 体积与下载说明；界面有变化时重新截取 `docs/images/source.png`、`docs/images/receiver.png`。
 - 仓库 About 建议：描述「局域网 Wi‑Fi 音频同步 Android App（1 发送端 + 多接收端，4 档音质，单播/组播）」；Topics 可填 `android`、`kotlin`、`jetpack-compose`、`audio-sync`、`wifi`、`opus`、`udp`、`multicast`。
-- 仓库采用 GPL-3.0 `LICENSE`；如调整许可证需同步更新 `README.md` 中的许可说明。
+- 仓库采用 GPLNC-1.0 `LICENSE`（GPL-3.0-only 附加「拒用 Claude 条款」，另有中文译本 `LICENSE.zh-CN`）；如调整许可证需同步更新 `README.md` 中的许可说明。
 
 ## 7. 真机验收（发布前必做）
 
