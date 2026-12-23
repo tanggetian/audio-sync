@@ -4,10 +4,14 @@
 
 ## 1. 准备签名材料（只需一次）
 
-- keystore：`keystore/release.jks`（示例 alias：`audio-sync`）
-- 签名配置：`keystore/release-signing.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）
+两个 App 各自一套签名（包名不同，互不覆盖）：
 
-两者均在 `.gitignore` 中，**必须离线备份**，严禁提交到仓库。丢失 keystore 或密码后无法再发布同签名升级包，只能让用户卸载重装。
+| 应用 | keystore | 签名配置 | alias |
+|---|---|---|---|
+| 主端 | `keystore/release.jks` | `keystore/release-signing.properties` | `audio-sync` |
+| 轻量端 | `keystore/lite-release.jks` | `keystore/lite-release-signing.properties` | `audio-sync-l` |
+
+签名配置内容为 `storeFile` / `storePassword` / `keyAlias` / `keyPassword`。这些文件均在 `.gitignore` 中，**必须离线备份**，严禁提交到仓库。丢失 keystore 或密码后无法再发布同签名升级包，只能让用户卸载重装。
 
 ## 2. 提版本号
 
@@ -20,15 +24,16 @@ defaultConfig {
 }
 ```
 
-当前已发布版本为 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容），已打标签 `v1.1.0` 并发布 GitHub Release；下一个版本请按以下步骤更新版本号、构建、打标签与上传 APK。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
+当前已发布版本：主端 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容），标签 `v1.1.0`；轻量端 1.0（`versionCode = 3`），标签 `lite/v1.0`。两个 App 各自一条版本线，按需分别提版本。更新版本号的同时更新 `README.md`（或 `app-lite/README.md`）中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`，并检查 `core/` 中的共享实现是否已同步。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
 
 ## 3. 构建与验证
 
 ```powershell
-# 构建正式包 + 编译单测 + Lint
+# 构建正式包 + 编译单测 + Lint（两个 App）
 .\gradlew.bat --no-daemon :app:assembleRelease :app:compileDebugUnitTestKotlin
-.\gradlew.bat --no-daemon :app:testDebugUnitTest
-.\gradlew.bat --no-daemon :app:lintDebug
+.\gradlew.bat --no-daemon :app-lite:assembleRelease :app-lite:compileDebugUnitTestKotlin
+.\gradlew.bat --no-daemon :core:testDebugUnitTest :app:testDebugUnitTest :app-lite:testDebugUnitTest
+.\gradlew.bat --no-daemon :app:lintDebug :app-lite:lintDebug
 ```
 
 ## 4. 校验并归档 APK
@@ -39,6 +44,12 @@ defaultConfig {
 & "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "app\build\outputs\apk\release\app-release.apk"
 Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-v1.1.1.apk" -Force
 Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.1.1.apk"
+
+# 轻量接收端
+& "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-lite\build\outputs\apk\release\app-lite-release.apk"
+& "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "app-lite\build\outputs\apk\release\app-lite-release.apk"
+Copy-Item -LiteralPath "app-lite\build\outputs\apk\release\app-lite-release.apk" -Destination "dist\audio-sync-L-v1.0.apk" -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v1.0.apk"
 ```
 
 把文件大小与 SHA256 记入 `CHANGELOG.md`（或 Release 说明）。
@@ -47,11 +58,18 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.1.1.apk"
 
 ## 5. 提交与打标签
 
+标签约定：主端 `vX.Y.Z`，轻量端 `lite/vX.Y.Z`（并入本仓库前的历史标签为 `lite/v0.1.0`、`lite/v0.1.1`）。
+
 ```powershell
 # 只暂存需要发布/公开的文件，不要把本地未跟踪文档、dist/ 等带入
 git add app/build.gradle.kts CHANGELOG.md README.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/RELEASE.md
 git commit -m "release: v1.1.1"
 git tag -a v1.1.1 -m "音频同步 v1.1.1"
+
+# 轻量端单独发版时
+git add app-lite/build.gradle.kts app-lite/README.md CHANGELOG.md
+git commit -m "release(lite): v1.1"
+git tag -a lite/v1.1 -m "音频同步 L v1.1"
 git log --oneline --decorate -5
 ```
 
@@ -63,10 +81,11 @@ git log --oneline --decorate -5
 git push origin main --tags
 ```
 
-在 GitHub 仓库页面（Releases → Draft a new release）创建 Release，并把 APK 作为附件上传（`dist/` 不入库，用户从 Release 下载）。也可以使用 GitHub CLI：
+在 GitHub 仓库页面（Releases → Draft a new release）创建 Release，并把 APK 作为附件上传（`dist/` 不入库，用户从 Release 下载）。轻量端建议单独发一个 Release（标签 `lite/vX.Y.Z`），避免用户误下主端包。也可以使用 GitHub CLI：
 
 ```powershell
 gh release create v1.1.1 "dist\audio-sync-v1.1.1.apk#audio-sync-v1.1.1.apk" --title "音频同步 v1.1.1" --notes "1.1.1 更新说明（从 CHANGELOG.md 摘录）"
+gh release create lite/v1.1 "dist\audio-sync-L-v1.1.apk#audio-sync-L-v1.1.apk" --title "音频同步 L v1.1" --notes "轻量接收端更新说明（从 CHANGELOG.md 摘录）"
 ```
 
 - Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）；涉及协议变更或兼容性要求（如 1.1 不兼容 1.0、需全部设备升级、无损带宽与组播条件）时在 Release 说明中明确提示。
@@ -84,6 +103,7 @@ gh release create v1.1.1 "dist\audio-sync-v1.1.1.apk#audio-sync-v1.1.1.apk" --ti
 - 组播：自动探测切换组播成功、组播异常自动回退单播、手动组播/单播，路由/AP 需支持组播并关闭 AP 隔离。
 - 延迟自动抬升与两段式回落；多接收端（含 8+ 台）真实 Wi-Fi、锁屏切后台/网络切换重新加入与 30 分钟稳定性。
 - Android 13+ 通知权限、锁屏与后台运行、MediaProjection 授权流程。
+- 轻量端（本仓库 `:app-lite`）：Android 5.1 模拟器安装与运行；旧机输出延迟实测与补偿（会话延迟 D 被抬到不低于本机输出延迟，旧机不慢于其他接收端）；与主端 1.1.x 发送端的握手/解码/统计；熄屏后单播持续播放与通知栏停止。
 
 ## 8. 备注
 

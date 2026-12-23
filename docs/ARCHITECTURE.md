@@ -2,6 +2,20 @@
 
 > 面向用户的使用说明见根目录 `README.md`；版本历史见 `CHANGELOG.md`。
 
+## 仓库模块
+
+本仓库包含两个 App 与一个共享核心模块：
+
+| 模块 | 类型 | minSdk | 说明 |
+|---|---|---|---|
+| `core/` | Android library | 22 | 协议 v2、发现编解码、时钟同步、抖动缓冲、播放调度/重采样、统计与建议延迟、接收会话、Opus 解码——两个 App 的**唯一实现来源** |
+| `app/` | application | 29 | 音频同步（主端）：发送端 / 接收端双角色，Jetpack Compose 界面 |
+| `app-lite/` | application | 22 | 音频同步 L：仅接收端的轻量版，纯原生 View 界面，不依赖 AndroidX / Compose |
+
+- 协议字段、握手与状态机只在 `core/` 修改一次，两个 App 同时生效；改协议时必须同步更新本文档与 `core/` 的单元测试。
+- `core/` 不引入 AndroidX / Compose，也不依赖发送端专属代码，因此轻量接收端正式包仍只有约 114 KB。
+- 播放与传输的实现按系统版本分层：主端 `app/playback`、`app/transport`（API 29+），轻量端 `app-lite/playback`、`app-lite/transport`（API 22+ 适配，见下文「轻量接收端」）。
+
 ## 模块结构
 
 - **源端**：`SyncEngine` 控制循环（约 20ms）驱动 `SourceSession` 与 `SourcePipeline`；`SystemAudioCapture`（MediaProjection + AudioPlaybackCapture）采集 48kHz/16bit/立体声/20ms 帧；按音质档位选择 `RawPcmCodec`（无损直通，5ms/960B 子帧）、`OpusEncoder`（高/标准/省流）或 `AdpcmAudioCodec`（兜底）；`UdpPort` 单发送线程按会话当前传输方式逐目标单播扇出或组播单发，`sendMulticast` 发送组播探测包；`SourceMonitor` + `LocalAudioMute` 负责本机发声接管（静音媒体流、闹钟流延迟播放、音量键/音量广播接管）。
@@ -159,6 +173,23 @@
 - 无损档约 1.54Mbps/接收端；多设备或无损档建议 5GHz Wi-Fi。
 - 部分手机系统锁屏后会进入 Wi-Fi 挂起并停收组播（同 socket 单播仍可达）；此时组播回退单播约有 2–3 秒切换间隙，或直接使用单播模式。
 - 明文 UDP，无加密/鉴权，仅限可信局域网使用。
+
+## 轻量接收端（Android 5.1+，app-lite）
+
+主端与轻量端共用 `core/` 的协议与同步算法；差异集中在与系统版本相关的播放、传输与服务层。
+
+- **依赖与界面**：`minSdk=22`、`targetSdk=34`；纯原生 Activity + View + XML，不引入 AndroidX / Compose，仅依赖 Kotlin 标准库；R8 裁剪后正式包约 114 KB。
+- **AudioTrack**：API 26+ 用 `AudioTrack.Builder` + `PERFORMANCE_MODE_LOW_LATENCY`；API 22–25 用 API 21 引入的 `AudioTrack(AudioAttributes, AudioFormat, bufferSize, MODE_STREAM, 0)` 构造，不调用旧系统没有的 Builder / 性能模式方法；`getBufferSizeInFrames()` 是 API 23+，仅在 `SDK_INT >= 23` 时查询，API 22 用请求缓冲字节数换算采样帧。
+- **系统输出延迟测量与补偿（旧机对齐的关键）**：
+  - 语义与 `AudioManager.PROPERTY_OUTPUT_LATENCY` 一致（`afLatency`，不含应用层排队），补偿上限 500ms；
+  - `AudioPlayer.queryOutputLatencyMs(context)` 先读该属性；缺失或为 0 时（Android 5.1 模拟器实测为 0），API 28 以下反射隐藏方法 `AudioManager.getOutputLatency(STREAM_MUSIC)`；仍不可得时反射隐藏 `AudioTrack.getLatency()` 减去缓冲时长估算基础延迟，并以缓冲时长兜底（`OutputLatencyPolicy.legacyFallbackMs`）；
+  - 播放排程每 tick 刷新实测值并上报 `ReceiverSession.noteSinkLatencyUs`；当会话延迟 D 仍小于实测输出延迟时，有效补偿取 `min(实测, D − 30ms)`，避免整批帧被判迟到丢弃，D 抬升到位后自动使用完整补偿。
+  - **计入建议延迟下限**：`ReceiverStats.endWindow(delayMs, sinkLatencyMs)` 在 `sinkLatencyMs > 0` 时取 `max(suggested, maxTransit + min(sink,500) + 40)`（40ms = 30ms 解码提前量 + 10ms 调度余量）。该开关由 `ReceiverSession` 构造参数 `reportSinkLatencyInStats` 控制：**主端默认关闭**（保持既有行为），**轻量端开启**。否则发送端会把 D 降到低于旧机物理输出延迟，导致旧机始终慢于其他接收端。
+- **Opus 解码**：API 29+ 用 AOPUS 统一 CSD（`csd-0` = AOPUSHDR/OpusHead(预跳 312)/AOPUSDLY(6.5ms)/AOPUSPRL(80ms)）+ `KEY_ENCODER_DELAY`，输出 PTS 取 MediaCodec 继承的输入时间戳；API 22–28 的 `OMX.google.opus.decoder` 用标准三件套 CSD（`csd-0` = 纯 OpusHead 且 pre-skip 置 0，`csd-1`/`csd-2` = 8 字节小端 0，配置失败回退仅 `csd-0`），旧解码器 PTS 行为因 ROM 而异，改用输入时间戳 FIFO 与输出帧一一映射。
+- **高版本 API 隔离**：`app-lite/compat/ApiCompat.kt` 中 `Api26`（通知渠道、`startForegroundService`）、`Api29`（前台服务类型 `MEDIA_PLAYBACK`）、`Api33`（`POST_NOTIFICATIONS` 运行时权限）各自独立，旧系统运行路径不会加载这些类。
+- **网络接口**：不使用 API 23+ 的 `ConnectivityManager.activeNetwork`；改用 `DatagramSocket.connect(target)` 查看到源地址的路由出口 IPv4 并匹配 `NetworkInterface`，失败时按接口名前缀评分回退；组播用 `MulticastSocket.joinGroup(SocketAddress, NetworkInterface)` 兼容旧系统。
+- **前台服务与通知**：API 26+ 用 `startForegroundService` + 通知渠道，API 22 用 `startService` + 无渠道 `Notification.Builder`；`PendingIntent.FLAG_IMMUTABLE` 仅 API 23+ 追加；会话期间持有 `PARTIAL_WAKE_LOCK`、`WIFI_MODE_FULL_HIGH_PERF`、`MulticastLock`，停止时释放。
+- **只做接收**：不含系统内录、本机发声接管与发送端角色；`app-lite` 的 `ReceiverEngine` 构造 `ReceiverSession` 时打开 `reportSinkLatencyInStats`。
 
 ## 真机验收清单
 

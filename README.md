@@ -18,8 +18,22 @@
 </p>
 <p align="center"><sub>发送端（左）与接收端（右）界面</sub></p>
 
+## 两个应用
+
+本仓库包含两个独立 App，共用同一份协议与同步核心（`:core` 模块）：
+
+| 应用 | 模块 | 包名 | 系统要求 | 体积 | 说明 |
+|---|---|---|---|---|---|
+| **音频同步** | `:app` | `com.audiostream.minisync` | Android 10+（API 29） | 约 1.76 MB | 全功能：发送端（本机采集并接管发声）+ 接收端，Jetpack Compose 界面 |
+| **音频同步 L** | `:app-lite` | `com.audiostream.syncl` | Android 5.1+（API 22） | 约 114 KB | 仅接收端的轻量版：纯原生界面、不依赖 AndroidX / Compose，面向低配置旧手机 |
+
+- 旧手机（Android 5.1～9）请使用[音频同步 L](app-lite/README.md)：它与主端共用同一份协议实现，包名不同，可与主端同机共存。
+- 新手机直接用「音频同步」，它同时具备发送端与接收端角色。
+- 两个 App 的音频协议完全一致（协议 v2），可互相连接。
+
 ## 目录
 
+- [两个应用](#两个应用)
 - [功能特性](#功能特性)
 - [下载与安装](#下载与安装)
 - [使用说明](#使用说明)
@@ -58,7 +72,7 @@
 adb install -r audio-sync-v1.1.0.apk
 ```
 
-- **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力）。
+- **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力），旧设备请改用[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1+）。
 - **版本兼容**：1.1 与 1.0 的通信协议不兼容，发送端和所有接收端需升级到 1.1.x 同一协议版本后才能连接；1.0 及更早版本收不到 1.1 发送端的数据，反之亦然。
 - **覆盖安装说明**：从 1.0.0 或更早的 release 版本升级可直接覆盖安装；如果手机曾安装早期的 debug 测试包（如「音频同步 Mini」），因签名不同无法覆盖，请先卸载旧版再安装。
 - 从源码构建见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
@@ -160,7 +174,7 @@ adb install -r audio-sync-v1.1.0.apk
 - **发送端一直停在「等待媒体声…」**：先播放音乐并确认媒体音量不为 0；DRM 保护内容或不支持内录的 App 无法被采集；部分手机静音媒体流后会切断内录，此时会显示「无法接管或已恢复」并自动恢复媒体音量。
 - **延迟越来越大**：弱网或多设备时 D 会自动抬高（最高 3000ms）以保证不断音，网络恢复后会回落（先连续稳定 9 秒降 20ms，之后每 3 秒降 20ms，从 3000ms 降回约需 7 分钟）。
 - **连接多台设备卡顿**：先减少连接数量或降低音质档位（无损档约 1.54Mbps/接收端，多设备时压力较大），或改用 5GHz、更靠近路由器；不同路由器和手机性能差异较大。
-- **旧手机能用吗**：需要 Android 10 及以上；Android 5.1 等旧系统不支持。
+- **旧手机能用吗**：主端需要 Android 10 及以上；Android 5.1 等旧系统请安装[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1 及以上，与主端协议一致、可同机共存）。
 - **能否同时当发送端和接收端**：不能，同一台设备只能选一个角色。
 
 ## 已知限制
@@ -184,6 +198,7 @@ adb install -r audio-sync-v1.1.0.apk
 ## 文档与更新日志
 
 - [更新日志 CHANGELOG.md](CHANGELOG.md)
+- [轻量接收端说明 app-lite/README.md](app-lite/README.md)
 - [协议与架构说明 docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [开发与构建指南 docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [发布流程 docs/RELEASE.md](docs/RELEASE.md)
