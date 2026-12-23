@@ -20,7 +20,7 @@ defaultConfig {
 }
 ```
 
-当前版本为 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容），尚未打标签或发布 GitHub Release（待发布）；发布前请按以下步骤完成构建、打标签与上传 APK。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
+当前已发布版本为 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容），已打标签 `v1.1.0` 并发布 GitHub Release；下一个版本请按以下步骤更新版本号、构建、打标签与上传 APK。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
 
 ## 3. 构建与验证
 

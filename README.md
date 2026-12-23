@@ -51,7 +51,7 @@
 
 ## 下载与安装
 
-- **下载**：v1.1.0 发布后可从 [Releases](../../releases/latest) 下载 APK（release 签名；是否已发布以及文件名、大小以 Release 页面为准）。
+- **下载**：v1.1.0 可从 [Releases](../../releases/latest) 下载 APK（`audio-sync-v1.1.0.apk`，release 签名；文件名与大小以 Release 页面为准）。
 - **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
 
 ```bash
