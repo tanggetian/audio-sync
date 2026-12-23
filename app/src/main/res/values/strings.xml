@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">音频同步 L</string>
+    <string name="subtitle">低配置接收端 · 支持 Android 5.1 及以上</string>
+
+    <string name="state_idle">未启动</string>
+    <string name="source_address_label">发送端地址</string>
+    <string name="source_address_hint">IP 或 IP:端口（默认 57421）</string>
+    <string name="start_receive">开始接收</string>
+    <string name="stop_receive">停止接收</string>
+    <string name="invalid_address">请输入合法的源地址（如 192.168.1.10 或 192.168.1.10:57421）</string>
+    <string name="start_service_failed">启动接收端服务失败</string>
+
+    <string name="discovery_title">自动发现</string>
+    <string name="discovery_idle">输入发送端 IP 后点击「开始接收」</string>
+    <string name="discovery_searching">正在搜索局域网内的发送端…</string>
+    <string name="discovery_running">会话运行中，已暂停自动发现</string>
+    <string name="discovery_tap_hint">点击下方发送端填入地址</string>
+    <string name="source_item">%1$s\n%2$s</string>
+
+    <string name="info_title">会话信息</string>
+    <string name="info_idle">尚未开始接收。\n请选择上方发现的发送端，或手动输入发送端 IP 后点击「开始接收」。</string>
+    <string name="footer_hint">发送端与接收端需连接同一 Wi-Fi（关闭 VPN 与 AP 隔离），发送端请使用「音频同步 1.1.x」（协议 v2）。本应用仅作接收端，不支持采集发送。</string>
+
+    <string name="notification_title">音频同步 L · 接收端</string>
+</resources>
