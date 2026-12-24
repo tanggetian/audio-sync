@@ -11,6 +11,8 @@
 
 > LAN Wi‑Fi audio sync for Android — one source phone and multiple receivers play in sync with low latency.
 
+另有 **Windows 桌面端**：[Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop)（Rust，Windows 10/11 x64，发送端 + 接收端，与 Android 端同一套协议 v2，可与手机互连）。
+
 <p align="center">
   <img src="docs/images/source.png" width="320" alt="发送端界面" />
   &nbsp;&nbsp;&nbsp;
@@ -30,6 +32,7 @@
 - 旧手机（Android 5.1～9）请使用[音频同步 L](app-lite/README.md)：它与主端共用同一份协议实现，包名不同，可与主端同机共存。
 - 新手机直接用「音频同步」，它同时具备发送端与接收端角色。
 - 两个 App 的音频协议完全一致（协议 v2），可互相连接。
+- **Windows 桌面端**在独立仓库 [tanggetian/audio-sync-desktop](https://github.com/tanggetian/audio-sync-desktop)，同样支持发送端与接收端，可与 Android 端互相连接。
 
 ## 目录
 
@@ -178,6 +181,7 @@ adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端�
 - **延迟越来越大**：弱网或多设备时 D 会自动抬高（最高 3000ms）以保证不断音，网络恢复后会回落（先连续稳定 9 秒降 20ms，之后每 3 秒降 20ms，从 3000ms 降回约需 7 分钟）。
 - **连接多台设备卡顿**：先减少连接数量或降低音质档位（无损档约 1.54Mbps/接收端，多设备时压力较大），或改用 5GHz、更靠近路由器；不同路由器和手机性能差异较大。
 - **旧手机能用吗**：主端需要 Android 10 及以上；Android 5.1 等旧系统请安装[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1 及以上，与主端协议一致、可同机共存）。
+- **Windows 电脑能用吗**：可以，用 [Windows 桌面端](https://github.com/tanggetian/audio-sync-desktop)（Rust，Windows 10/11 x64，发送端 + 接收端都有，协议与 Android 端一致）。
 - **能否同时当发送端和接收端**：不能，同一台设备只能选一个角色。
 
 ## 已知限制
