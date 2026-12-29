@@ -33,6 +33,7 @@
   - `codec/`：IMA ADPCM 解码
   - `receiver/`、`service/`、`compat/`：接收编排、前台服务、高版本 API 隔离
   - `README.md`：轻量端面向用户的说明
+- **多语言**：`core/AppLanguage.kt` 统一持久化语言选择（跟随系统 / 中文 / English）；主端与轻量端各自提供 `res/values/strings.xml`（中文）与 `res/values-en/strings.xml`（英文），引擎/核心层产出的中文状态与错误文案由显示层 `TextLocalizer` / `Localizer` 映射到当前语言。
 - `docs/`：架构说明、开发构建、发布流程与 README 截图
 - `.gitignore` 已忽略 `build/`、`dist/`、`keystore/` 等本地目录与产物
 
@@ -56,9 +57,9 @@
 .\gradlew.bat --no-daemon :app:lintDebug :app-lite:lintDebug
 ```
 
-- 主端调试包：`app/build/outputs/apk/debug/app-debug.apk`；主端正式包：`app/build/outputs/apk/release/app-release.apk`（约 1.76 MB）
-- 轻量端调试包：`app-lite/build/outputs/apk/debug/app-lite-debug.apk`；轻量端正式包：`app-lite/build/outputs/apk/release/app-lite-release.apk`（约 114 KB）
-- 正式包可复制到已忽略的 `dist/` 目录归档或上传（如 `dist/audio-sync-v1.1.0.apk`、`dist/audio-sync-L-v1.0.apk`）
+- 主端调试包：`app/build/outputs/apk/debug/app-debug.apk`；主端正式包：`app/build/outputs/apk/release/app-release.apk`（约 1.83 MB）
+- 轻量端调试包：`app-lite/build/outputs/apk/debug/app-lite-debug.apk`；轻量端正式包：`app-lite/build/outputs/apk/release/app-lite-release.apk`（约 122 KB）
+- 正式包可复制到已忽略的 `dist/` 目录归档或上传（如 `dist/audio-sync-v1.2.0.apk`、`dist/audio-sync-L-v1.2.0.apk`）
 - release 启用 R8（`isMinifyEnabled = true`）与资源收缩（`isShrinkResources = true`）；当前无反射/序列化依赖，两个模块的 `proguard-rules.pro` 均无需额外 keep 规则；新增反射/序列化框架时需补充 keep 规则。
 
 ## 单元测试
@@ -67,11 +68,11 @@
 ./gradlew --no-daemon :core:testDebugUnitTest :app:testDebugUnitTest :app-lite:testDebugUnitTest
 ```
 
-共 24 个测试类、199 项纯 JVM 单元测试（无需设备或模拟器）：
+共 25 个测试类、202 项纯 JVM 单元测试（无需设备或模拟器）：
 
 | 模块 | 测试类 | 项数 | 覆盖 |
 |---|---|---|---|
-| `core` | 11 | 99 | 协议 v2、发现、时钟同步、抖动缓冲、播放时间轴/调度、重采样、统计与建议延迟（含旧机输出延迟下限）、接收会话状态机、Opus CSD 头、丢包隐蔽 |
+| `core` | 12 | 102 | 协议 v2、发现、时钟同步、抖动缓冲、播放时间轴/调度、重采样、统计与建议延迟（含旧机输出延迟下限）、接收会话状态机、Opus CSD 头、丢包隐蔽、语言选择解析 |
 | `app` | 10 | 86 | 音质档位、组播探测/回退与持续丢包回退（MulticastLoopbackTest、SourceSessionTest）、PCM 5ms 均匀发送与全编码统一丢包隐蔽、两段式慢降、延迟常量一致性、接管与音量 |
 | `app-lite` | 3 | 14 | 输出延迟策略、ADPCM 解码、真实 UDP 回环（假源端握手 → 时钟同步 → 音频入缓冲 → 取出） |
 
@@ -94,8 +95,8 @@
 ## 版本管理
 
 - 使用 Git 管理（发布分支 `main`）；两个 App 各自维护版本线，`versionCode` 必须单调递增（否则无法覆盖安装）。
-  - 主端 `:app`：当前 1.1.0（`versionCode = 5`，协议 v2，与 1.0 不兼容），标签 `vX.Y.Z`；
-  - 轻量端 `:app-lite`：当前 1.0（`versionCode = 3`），标签 `lite/vX.Y.Z`（并入本仓库前的历史标签为 `lite/v0.1.0`、`lite/v0.1.1`，对应旧独立仓库的提交）。
+  - 主端 `:app`：当前 1.2.0（`versionCode = 6`，协议 v2，与 1.0 不兼容），标签 `vX.Y.Z`；
+  - 轻量端 `:app-lite`：当前 1.2.0（`versionCode = 4`），标签 `lite/vX.Y.Z`（并入本仓库前的历史标签为 `lite/v0.1.0`、`lite/v0.1.1`，对应旧独立仓库的提交）。
 - 轻量端只依赖 `core/` 的协议实现，与主端保持协议一致；升级轻量端时无需改动主端，反之亦然（除非协议字段变化，此时两端需一起发布）。
 - 每次发布：更新对应模块的 `build.gradle.kts` 版本号 → 更新用户向 `CHANGELOG.md`（简短）与 `README.md` 必要信息 → 按 `docs/RELEASE.md` 构建、校验、归档 APK → 提交并打标签。
 - 内部复核记录、详细验证日志等不适合公开的内容请保存在仓库外的本地目录或已忽略的 `.internal/` 中，不要提交。

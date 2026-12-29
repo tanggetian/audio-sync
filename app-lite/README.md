@@ -1,14 +1,14 @@
 # 音频同步 L（Audio Sync L）
 
-[![Version](https://img.shields.io/badge/version-1.0-blue)](../../releases/latest)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Android-5.1%2B-3DDC84?logo=android&logoColor=white)
-![APK](https://img.shields.io/badge/APK-%E7%BA%A6%20114%20KB-brightgreen)
+![APK](https://img.shields.io/badge/APK-%E7%BA%A6%20122%20KB-brightgreen)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](../LICENSE)
 
 局域网 Wi‑Fi 音频同步的**轻量接收端**：专为 Android 5.1 及以上的低配置旧手机设计，只负责接收并同步播放发送端的声音。
 
-> 需要搭配「音频同步」1.1.x 发送端使用；本应用只做接收，不能采集本机声音作为发送端。
+> 需要搭配「音频同步」1.1.x / 1.2.x 发送端使用；本应用只做接收，不能采集本机声音作为发送端。
 > 本应用与主端在同一仓库内实现（`:app-lite` 模块），与主端共用同一份协议与同步核心（`:core` 模块）。
 
 ## 目录
@@ -27,9 +27,10 @@
 
 ## 功能特性
 
-- **仅接收、超轻量**：纯 Android 原生界面与 Kotlin 实现，不引入 Compose / AndroidX，正式包约 114 KB。
+- **仅接收、超轻量**：纯 Android 原生界面与 Kotlin 实现，不引入 Compose / AndroidX，正式包约 122 KB。
+- **中文 / English 界面**：应用顶部的语言按钮可在跟随系统 / 中文 / English 间循环切换，立即生效。
 - **支持 Android 5.1 及以上**：最低 API 22，最高适配 Android 14（API 34），面向低配置旧手机，内存与 CPU 占用低。
-- **兼容「音频同步」1.1.x（协议 v2）发送端**：
+- **兼容「音频同步」1.1.x / 1.2.x（协议 v2）发送端**：
   - 自动发现（UDP 57430 广播）或手动输入 `IP` / `IP:端口`（默认 57421）；
   - 自动跟随发送端当前生效的单播 / 组播传输；
   - 支持无损 PCM（48kHz/16bit，5ms 帧）、Opus（20ms 帧）与 ADPCM 兜底（384kbps，20ms 帧）解码播放；
@@ -40,17 +41,17 @@
 
 ## 下载与安装
 
-- **下载**：安装包见 [Releases](../../releases)（当前版本 `audio-sync-L-v1.0.apk`，正式签名，约 114 KB；文件名与大小以 Release 页面为准）。
+- **下载**：安装包见 [Releases](../../releases)（当前版本 `audio-sync-L-v1.2.0.apk`，正式签名，约 122 KB；文件名与大小以 Release 页面为准）。
 - **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
 
 ```bash
-adb install -r audio-sync-L-v1.0.apk
+adb install -r audio-sync-L-v1.2.0.apk
 ```
 
 - **系统要求**：Android 5.1 及以上（API 22+）。
-- **版本兼容**：发送端需为「音频同步」1.1.x（协议 v2）；1.0 及更早版本的协议不兼容，无法连接。
+- **版本兼容**：发送端需为「音频同步」1.1.x 或 1.2.x（协议 v2）；1.0 及更早版本的协议不兼容，无法连接。
 - **与「音频同步」的区别**：本应用只有接收端角色，界面与依赖更精简，专为旧机/低配置设备；包名不同（`com.audiostream.syncl`），可与「音频同步」同机共存。
-- **覆盖安装**：本应用从 0.1.x 升级到 1.0 时包名与签名不变，可直接覆盖升级；如曾安装 debug 测试包，因签名不同需先卸载再安装正式包。
+- **覆盖安装**：本应用从 0.1.x / 1.0 升级到 1.2.0 时包名与签名不变，可直接覆盖升级；如曾安装 debug 测试包，因签名不同需先卸载再安装正式包。
 - 从源码构建见 [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)。
 
 ## 使用说明
@@ -62,6 +63,7 @@ adb install -r audio-sync-L-v1.0.apk
    - **手动连接**：在「发送端地址」输入发送端 IP（如 `192.168.1.10`）或 `IP:端口`（默认 57421，可省略端口）。
 4. 点击「开始接收」。状态变为「已连接 · 同步中」后开始播放；音质、传输方式由发送端统一决定，本应用会显示实际生效的编码、码率与传输方式。
 5. 需要停止时点击「停止接收」，或点击通知栏中的「停止」。直接退出界面不会中断接收（由前台服务保持），可从通知栏返回或停止。
+6. 界面语言可用应用顶部的语言按钮切换（跟随系统 / 中文 / English），切换后立即生效。
 
 **选择建议**：
 
@@ -115,7 +117,7 @@ adb install -r audio-sync-L-v1.0.apk
 - **旧机比其他接收端慢 / 延迟高**：请使用 v0.1.1 及以上版本；旧机会自动测量并补偿音频输出延迟，发送端会自动把会话延迟 D 调到适合旧机的水平，其他接收端会随之同步调整。
 - **锁屏/熄屏后停播**：发送端选择「单播」；并在系统设置中允许本应用后台运行（部分旧机有省电限制）。
 - **安装提示签名冲突**：之前装过 debug 测试包或不同签名版本，请先卸载旧版本再安装正式包。
-- **能否当发送端使用**：不能。本应用只做接收；发送端请使用「音频同步」1.1.x。
+- **能否当发送端使用**：不能。本应用只做接收；发送端请使用「音频同步」1.1.x / 1.2.x。
 
 ## 已知限制
 

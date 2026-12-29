@@ -19,12 +19,12 @@
 
 ```kotlin
 defaultConfig {
-    versionCode = 6      // 必须大于已发布版本，否则无法覆盖安装
-    versionName = "1.1.1"
+    versionCode = 7      // 必须大于已发布版本，否则无法覆盖安装
+    versionName = "1.2.1"
 }
 ```
 
-当前已发布版本：主端 1.1.0（`versionCode = 5`，协议 v2，与 1.0 协议不兼容），标签 `v1.1.0`；轻量端 1.0（`versionCode = 3`），标签 `lite/v1.0`。两个 App 各自一条版本线，按需分别提版本。更新版本号的同时更新 `README.md`（或 `app-lite/README.md`）中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`，并检查 `core/` 中的共享实现是否已同步。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
+当前已发布版本：主端 1.2.0（`versionCode = 6`，协议 v2，与 1.0 协议不兼容），标签 `v1.2.0`；轻量端 1.2.0（`versionCode = 4`），标签 `lite/v1.2.0`。两个 App 各自一条版本线，按需分别提版本。更新版本号的同时更新 `README.md`（或 `app-lite/README.md`）中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`，并检查 `core/` 中的共享实现是否已同步。同时更新 `README.md` 中的版本信息与 `CHANGELOG.md` 的用户向简短条目（内部详细记录保留在本地，不入库）；协议字段、握手或状态机有变化时同步更新 `docs/ARCHITECTURE.md`。
 
 ## 3. 构建与验证
 
@@ -42,14 +42,14 @@ defaultConfig {
 # Build-Tools 路径按本机 ANDROID_HOME 替换（34.0.0 或已安装的 35.0.0 均可）
 & "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app\build\outputs\apk\release\app-release.apk"
 & "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "app\build\outputs\apk\release\app-release.apk"
-Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-v1.1.1.apk" -Force
-Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.1.1.apk"
+Copy-Item -LiteralPath "app\build\outputs\apk\release\app-release.apk" -Destination "dist\audio-sync-v1.2.1.apk" -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-v1.2.1.apk"
 
 # 轻量接收端
 & "$env:ANDROID_HOME\build-tools\34.0.0\apksigner.bat" verify --verbose --print-certs "app-lite\build\outputs\apk\release\app-lite-release.apk"
 & "$env:ANDROID_HOME\build-tools\34.0.0\aapt2.exe" dump badging "app-lite\build\outputs\apk\release\app-lite-release.apk"
-Copy-Item -LiteralPath "app-lite\build\outputs\apk\release\app-lite-release.apk" -Destination "dist\audio-sync-L-v1.0.apk" -Force
-Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v1.0.apk"
+Copy-Item -LiteralPath "app-lite\build\outputs\apk\release\app-lite-release.apk" -Destination "dist\audio-sync-L-v1.2.1.apk" -Force
+Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v1.2.1.apk"
 ```
 
 把文件大小与 SHA256 记入 `CHANGELOG.md`（或 Release 说明）。
@@ -63,13 +63,13 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "dist\audio-sync-L-v1.0.apk"
 ```powershell
 # 只暂存需要发布/公开的文件，不要把本地未跟踪文档、dist/ 等带入
 git add app/build.gradle.kts CHANGELOG.md README.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/RELEASE.md
-git commit -m "release: v1.1.1"
-git tag -a v1.1.1 -m "音频同步 v1.1.1"
+git commit -m "release: v1.2.1"
+git tag -a v1.2.1 -m "音频同步 v1.2.1"
 
 # 轻量端单独发版时
 git add app-lite/build.gradle.kts app-lite/README.md CHANGELOG.md
-git commit -m "release(lite): v1.1"
-git tag -a lite/v1.1 -m "音频同步 L v1.1"
+git commit -m "release(lite): v1.2.1"
+git tag -a lite/v1.2.1 -m "音频同步 L v1.2.1"
 git log --oneline --decorate -5
 ```
 
@@ -84,8 +84,8 @@ git push origin main --tags
 在 GitHub 仓库页面（Releases → Draft a new release）创建 Release，并把 APK 作为附件上传（`dist/` 不入库，用户从 Release 下载）。轻量端建议单独发一个 Release（标签 `lite/vX.Y.Z`），避免用户误下主端包。也可以使用 GitHub CLI：
 
 ```powershell
-gh release create v1.1.1 "dist\audio-sync-v1.1.1.apk#audio-sync-v1.1.1.apk" --title "音频同步 v1.1.1" --notes "1.1.1 更新说明（从 CHANGELOG.md 摘录）"
-gh release create lite/v1.1 "dist\audio-sync-L-v1.1.apk#audio-sync-L-v1.1.apk" --title "音频同步 L v1.1" --notes "轻量接收端更新说明（从 CHANGELOG.md 摘录）"
+gh release create v1.2.1 "dist\audio-sync-v1.2.1.apk#audio-sync-v1.2.1.apk" --title "音频同步 v1.2.1" --notes "1.2.1 更新说明（从 CHANGELOG.md 摘录）"
+gh release create lite/v1.2.1 "dist\audio-sync-L-v1.2.1.apk#audio-sync-L-v1.2.1.apk" --title "音频同步 L v1.2.1" --notes "轻量接收端更新说明（从 CHANGELOG.md 摘录）"
 ```
 
 - Release 说明使用用户向 `CHANGELOG.md` 的简短摘要（说清楚新增/修复即可）；涉及协议变更或兼容性要求（如 1.1 不兼容 1.0、需全部设备升级、无损带宽与组播条件）时在 Release 说明中明确提示。

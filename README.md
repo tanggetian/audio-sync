@@ -1,8 +1,8 @@
 # 音频同步（Audio Sync）
 
-[![Version](https://img.shields.io/badge/version-1.1.0-blue)](../../releases/latest)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Android-5.1%2B-3DDC84?logo=android&logoColor=white)
-![APK](https://img.shields.io/badge/APK-1.76%20MB-brightgreen)
+![APK](https://img.shields.io/badge/APK-1.83%20MB-brightgreen)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](LICENSE)
@@ -26,8 +26,8 @@
 
 | 应用 | 模块 | 包名 | 系统要求 | 体积 | 说明 |
 |---|---|---|---|---|---|
-| **音频同步** | `:app` | `com.audiostream.minisync` | Android 10+（API 29） | 约 1.76 MB | 全功能：发送端（本机采集并接管发声）+ 接收端，Jetpack Compose 界面 |
-| **音频同步 L** | `:app-lite` | `com.audiostream.syncl` | Android 5.1+（API 22） | 约 114 KB | 仅接收端的轻量版：纯原生界面、不依赖 AndroidX / Compose，面向低配置旧手机 |
+| **音频同步** | `:app` | `com.audiostream.minisync` | Android 10+（API 29） | 约 1.83 MB | 全功能：发送端（本机采集并接管发声）+ 接收端，Jetpack Compose 界面 |
+| **音频同步 L** | `:app-lite` | `com.audiostream.syncl` | Android 5.1+（API 22） | 约 122 KB | 仅接收端的轻量版：纯原生界面、不依赖 AndroidX / Compose，面向低配置旧手机 |
 
 - 旧手机（Android 5.1～9）请使用[音频同步 L](app-lite/README.md)：它与主端共用同一份协议实现，包名不同，可与主端同机共存。
 - 新手机直接用「音频同步」，它同时具备发送端与接收端角色。
@@ -54,6 +54,7 @@
 
 - **1 个发送端 + 多个接收端**：接收端数量不设上限，由用户按网络与设备性能决定（连接设备较多时可能卡顿）。
 - **本机发声接管**：发送端采集本机正在播放的声音，并静音本机媒体流、改用闹钟通道延迟播放，让发送端与所有接收端同步出声；调节音量不会退出接管。
+- **中文 / English 界面**：主端与轻量端均支持中文与 English，可在应用内自由切换（跟随系统 / 中文 / English），立即生效。
 - **自动发现与手动连接**：接收端支持 UDP 广播自动发现发送端，也可手动输入 `IP` 或 `IP:端口`（默认 57421）。
 - **4 档音质**：
   - **无损**：PCM 48kHz/16bit 原始数据直通，约 1.54Mbps（每 5ms 一个音频包）；
@@ -69,21 +70,23 @@
 ## 下载与安装
 
 - **下载**：可从 [Releases](../../releases/latest) 下载：
-  - 主端「音频同步」`audio-sync-v1.1.0.apk`（约 1.76 MB，release 签名；文件名与大小以 Release 页面为准）；
-  - 轻量端「音频同步 L」`audio-sync-L-v1.0.apk`（约 114 KB，仅接收端，Android 5.1+ 可用）。
+  - 主端「音频同步」`audio-sync-v1.2.0.apk`（约 1.83 MB，release 签名；文件名与大小以 Release 页面为准）；
+  - 轻量端「音频同步 L」`audio-sync-L-v1.2.0.apk`（约 122 KB，仅接收端，Android 5.1+ 可用）。
 - **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
 
 ```bash
-adb install -r audio-sync-v1.1.0.apk   # 主端
-adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端共存）
+adb install -r audio-sync-v1.2.0.apk   # 主端
+adb install -r audio-sync-L-v1.2.0.apk  # 轻量端（包名不同，可与主端共存）
 ```
 
 - **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力），旧设备请改用[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1+）。
-- **版本兼容**：1.1 与 1.0 的通信协议不兼容，发送端和所有接收端需升级到 1.1.x 同一协议版本后才能连接；1.0 及更早版本收不到 1.1 发送端的数据，反之亦然。
+- **版本兼容**：1.2 与 1.1 的通信协议一致（协议 v2），可以互相连接；1.1 与 1.0 协议不兼容，1.0 及更早版本需升级到 1.1.x 或 1.2.x 后才能连接。
 - **覆盖安装说明**：从更早的正式版升级可直接覆盖安装；如果手机曾安装早期的 debug 测试包（如「音频同步 Mini」），因签名不同无法覆盖，请先卸载旧版再安装。
 - 从源码构建见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ## 使用说明
+
+界面语言可在应用顶部的语言选项切换（跟随系统 / 中文 / English），切换后立即生效；发送端与轻量端各自独立保存语言设置。
 
 ### 发送端
 
@@ -115,7 +118,7 @@ adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端�
 ## 网络要求与建议
 
 - 所有设备连接同一 Wi-Fi/热点，关闭手机上的 VPN。
-- **升级到同一版本**：1.1 与 1.0 协议不兼容，发送端与所有接收端都需为 1.1.x。
+- **升级到同一版本**：1.2 与 1.1 协议一致（协议 v2），可互连；1.1 与 1.0 协议不兼容，所有设备需为 1.1.x 或 1.2.x。
 - 路由器需关闭 **AP 隔离**（客户端隔离），否则设备无法互连、自动发现也会失效。
 - 使用端口：音频/控制 UDP 57421（单播与组播共用），自动发现 UDP 57430；防火墙/企业网络需放行。
 - **带宽**：无损档约 1.54Mbps/接收端；高 384kbps、标准 256kbps、省流 128kbps。组播时发送端只发一份流量，但实际转发效率取决于路由器/AP。
@@ -170,7 +173,7 @@ adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端�
 
 ## 常见问题
 
-- **升级后连不上 / 接收端一直「未发现源设备」**：确认发送端和所有接收端都是 1.1.x（1.1 与 1.0 协议不兼容）；确认同一 Wi-Fi、关闭 AP 隔离与 VPN；仍不行时在接收端手动输入发送端「本机 IP」（默认端口 57421）。
+- **升级后连不上 / 接收端一直「未发现源设备」**：确认发送端和所有接收端都是 1.1.x 或 1.2.x（协议 v2；1.0 协议不兼容）；确认同一 Wi-Fi、关闭 AP 隔离与 VPN；仍不行时在接收端手动输入发送端「本机 IP」（默认端口 57421）。
 - **没有声音 / 组播后接收端没声**：先检查接收端媒体音量与发送端是否正常播放可内录内容；再看发送端「传输方式」是否为组播而接收端「已接收帧」不增长——这通常是路由器/AP 不支持或过滤了组播，把传输方式改为「自动」或「单播」后重新开始会话即可（自动与手动组播在探测失败、连续两个统计窗口收不到组播或持续明显丢包时都会自动回退单播）。
 - **怎么选音质**：默认「标准 256k」适合大多数场景；想要更好音质可选「高 384k」；「无损」为 PCM 原始数据约 1.54Mbps/接收端，建议 5GHz、设备不多时使用；网络拥挤或连接设备多时选「省流 128k」。
 - **组播延迟更低吗 / 组播和单播怎么选**：组播主要省发送端带宽与空口，不直接降低端到端延迟；追求稳定不断流、少杂音或锁屏播放选「单播」，多台接收端且网络支持组播可选「自动」或「组播」。想降低延迟优先选较低码率、5GHz 与较少连接设备。
@@ -192,7 +195,7 @@ adb install -r audio-sync-L-v1.0.apk  # 轻量端（包名不同，可与主端�
 - 组播受路由器/AP 的组播支持与网络环境影响（AP 隔离、组播过滤、IGMP Snooping 等），部分网络只能使用单播；自动/组播模式下组播异常会回退单播且同会话不再切回。部分手机熄屏/锁屏后会暂停接收组播，回退单播约有 2–3 秒切换间隙；**追求熄屏不断流请使用「单播」模式**。
 - 无损档带宽约 1.54Mbps/接收端，且每 5ms 一个音频包，设备或 AP 性能较弱时不建议使用。
 - DRM 内容、禁止内录的 App 无法采集；部分 ROM 在静音媒体流后会切断内录，此时无法接管（会自动恢复媒体音量）。
-- 不支持蓝牙、多发送端、录音导出；无加密鉴权；1.1 不兼容 1.0 协议。
+- 不支持蓝牙、多发送端、录音导出；无加密鉴权；1.2 与 1.1 协议一致（协议 v2），1.1 不兼容 1.0 协议。
 
 ## 工作原理
 
