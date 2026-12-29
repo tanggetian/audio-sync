@@ -17,11 +17,13 @@ import com.audiostream.syncl.MainActivity
 import com.audiostream.syncl.R
 import com.audiostream.syncl.compat.Api26
 import com.audiostream.syncl.compat.Api29
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.core.Protocol
 import com.audiostream.syncl.receiver.ReceiverEngine
 import com.audiostream.syncl.receiver.ReceiverRuntime
 import com.audiostream.syncl.receiver.ReceiverStatus
+import com.audiostream.syncl.util.Localizer
 import java.util.concurrent.Executors
 
 /**
@@ -294,8 +296,9 @@ class ReceiverService : Service() {
         multicastLock = null
     }
 
-    /** 从状态快照中提取用于通知去重的关键字段。 */
-    private fun notificationKeyOf(status: ReceiverStatus): String = "${status.stateText}|${status.message}"
+    /** 从状态快照中提取用于通知去重的关键字段（含语言，切换语言后下一次刷新会重绘通知）。 */
+    private fun notificationKeyOf(status: ReceiverStatus): String =
+        "${status.stateText}|${status.message}|${AppLanguage.load(this).key}"
 
     /** 立即提交当前状态对应的通知；仅在提交成功后更新去重键，失败时保留旧键以便周期任务重试。 */
     private fun updateNotificationNow(status: ReceiverStatus) {
@@ -322,18 +325,19 @@ class ReceiverService : Service() {
             Intent(this, ReceiverService::class.java).setAction(ACTION_STOP),
             pendingFlags(),
         )
-        val text = if (status.message.isNotBlank()) {
-            "${status.stateText} · ${status.message}"
-        } else {
-            status.stateText
-        }
-        val title = getString(R.string.notification_title)
-        val stopLabel = getString(R.string.stop_receive)
+        // 通知文案按当前语言资源生成
+        val lctx = AppLanguage.wrap(this)
+        val res = lctx.resources
+        val stateText = Localizer.state(res, status.stateText)
+        val msgText = Localizer.message(res, status.message)
+        val text = if (msgText.isNotBlank()) "$stateText · $msgText" else stateText
+        val title = res.getString(R.string.notification_title)
+        val stopLabel = res.getString(R.string.stop_receive)
         return if (Build.VERSION.SDK_INT >= 26) {
-            Api26.buildNotification(this, title, text, contentIntent, stopIntent, stopLabel)
+            Api26.buildNotification(lctx, title, text, contentIntent, stopIntent, stopLabel)
         } else {
             @Suppress("DEPRECATION")
-            Notification.Builder(this)
+            Notification.Builder(lctx)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_sync)
@@ -358,7 +362,7 @@ class ReceiverService : Service() {
         if (Build.VERSION.SDK_INT < 26) return
         try {
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            Api26.createChannel(manager)
+            Api26.createChannel(this, manager)
         } catch (_: Throwable) {
         }
     }

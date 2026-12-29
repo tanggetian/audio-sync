@@ -1,6 +1,6 @@
 /**
  * 主界面（Jetpack Compose）：展示并转发 [SyncViewModel] 暴露的状态与动作。
- * 负责角色切换、发送端/接收端控制区、发现列表与手动地址、指标展示及后台保活入口；
+ * 负责角色切换、语言切换、发送端/接收端控制区、发现列表与手动地址、指标展示及后台保活入口；
  * 自身不持有业务状态，所有会话操作通过回调交给宿主 Activity/ViewModel 处理。
  */
 package com.audiostream.minisync.ui
@@ -32,18 +32,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.audiostream.minisync.BuildConfig
+import com.audiostream.minisync.R
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.DiscoveredSource
 import com.audiostream.minisync.core.SyncRole
 import com.audiostream.minisync.core.SyncStatus
 import com.audiostream.minisync.core.TransportMode
 import com.audiostream.minisync.core.TransportPolicy
+import com.audiostream.minisync.util.TextLocalizer
 
 /**
- * 应用主屏：收集 ViewModel 状态流并纵向排布角色卡片、错误提示、当前角色功能区和保活卡片。
+ * 应用主屏：收集 ViewModel 状态流并纵向排布语言选择、角色卡片、错误提示、当前角色功能区和保活卡片。
  *
  * @param viewModel 界面状态与动作来源
  * @param onStartSource 发送端“开始会话”回调（由 Activity 发起权限检查与媒体投影授权）
@@ -51,6 +56,7 @@ import com.audiostream.minisync.core.TransportPolicy
  * @param onRequestPermissions 申请录音权限回调
  * @param onOpenBatterySettings 跳转系统电池优化设置回调
  * @param onOpenAppSettings 跳转应用详情设置回调
+ * @param onSelectLanguage 切换界面语言回调（Activity 保存后重建界面生效）
  */
 @Composable
 fun SyncScreen(
@@ -60,6 +66,7 @@ fun SyncScreen(
     onRequestPermissions: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
 ) {
     // 订阅 ViewModel 状态流并转为 Compose 状态，任一状态变化触发重组
     val status by viewModel.status.collectAsState()
@@ -71,6 +78,7 @@ fun SyncScreen(
     val manualAddress by viewModel.manualAddress.collectAsState()
     val message by viewModel.message.collectAsState()
     val hasRecordAudio by viewModel.hasRecordAudio.collectAsState()
+    val language by viewModel.language.collectAsState()
 
     // 整页可纵向滚动，避免小屏或提示展开时底部内容被裁剪
     Column(
@@ -82,7 +90,7 @@ fun SyncScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "音频同步",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
@@ -94,10 +102,38 @@ fun SyncScreen(
             )
         }
         Text(
-            text = "局域网 Wi-Fi 音频同步 · 1 源 + 多接收端",
+            text = stringResource(R.string.subtitle),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // 语言选择：跟随系统 / 中文 / English，点击后由 Activity 重建界面生效
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RoleButton(
+                label = stringResource(R.string.language_system),
+                selected = language == AppLanguage.SYSTEM,
+                enabled = true,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
+            )
+            RoleButton(
+                label = stringResource(R.string.language_chinese),
+                selected = language == AppLanguage.CHINESE,
+                enabled = true,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectLanguage(AppLanguage.CHINESE) },
+            )
+            RoleButton(
+                label = stringResource(R.string.language_english),
+                selected = language == AppLanguage.ENGLISH,
+                enabled = true,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectLanguage(AppLanguage.ENGLISH) },
+            )
+        }
 
         // 角色选择卡片：会话运行中由内部按钮禁用切换
         RoleCard(role, status.running, viewModel::selectRole)
@@ -153,7 +189,7 @@ fun SyncScreen(
         Spacer(Modifier.height(8.dp))
         // 网络前提提示：需同一局域网且未开启 AP 隔离/VPN
         Text(
-            text = "两台设备需在同一 Wi-Fi/热点，关闭 AP 隔离或 VPN。",
+            text = stringResource(R.string.footer_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -168,12 +204,12 @@ fun SyncScreen(
 private fun RoleCard(role: SyncRole, running: Boolean, onSelect: (SyncRole) -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("角色", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.role_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 发送端：采集本机系统音频分发，并接管本机发声做延迟对齐
                 RoleButton(
-                    label = "发送端：本机采集并接管发声",
+                    label = stringResource(R.string.role_source),
                     selected = role == SyncRole.SOURCE,
                     enabled = !running,
                     modifier = Modifier.weight(1f),
@@ -181,7 +217,7 @@ private fun RoleCard(role: SyncRole, running: Boolean, onSelect: (SyncRole) -> U
                 )
                 // 接收端：自动发现或手动连接源端并同步播放
                 RoleButton(
-                    label = "接收端：接收并同步播放",
+                    label = stringResource(R.string.role_receiver),
                     selected = role == SyncRole.RECEIVER,
                     enabled = !running,
                     modifier = Modifier.weight(1f),
@@ -192,7 +228,7 @@ private fun RoleCard(role: SyncRole, running: Boolean, onSelect: (SyncRole) -> U
             if (running) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "会话运行中不可切换角色，请先停止会话。",
+                    text = stringResource(R.string.role_running_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -241,25 +277,26 @@ private fun SourceSection(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
+    val res = LocalContext.current.resources
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("发送端状态", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.source_status_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
-            MetricRow("状态", status.stateText)
+            MetricRow(stringResource(R.string.label_state), TextLocalizer.state(res, status.stateText))
             // 本机发声接管状态（等待/验证/已接管或失败原因，由 SourceMonitor 上报）
-            MetricRow("本机发声接管", status.takeoverStatus.ifBlank { "—" })
+            MetricRow(stringResource(R.string.label_takeover), TextLocalizer.takeover(res, status.takeoverStatus).ifBlank { "—" })
             // 发送端关键指标：当前音质、同步延迟、实际编码/帧时长、传输方式与发送/丢帧计数
-            MetricRow("当前音质", status.quality.displayName)
-            MetricRow("当前延迟 D", "${status.delayMs} ms")
-            MetricRow("编码/码率", encodeText(status))
-            MetricRow("传输方式", sourceTransportText(status))
-            MetricRow("已发送帧", status.sentFrames.toString())
-            MetricRow("丢帧", status.droppedFrames.toString())
+            MetricRow(stringResource(R.string.label_current_quality), TextLocalizer.quality(res, status.quality))
+            MetricRow(stringResource(R.string.label_delay_d), "${status.delayMs} ms")
+            MetricRow(stringResource(R.string.label_codec_bitrate), encodeText(status))
+            MetricRow(stringResource(R.string.label_transport), sourceTransportText(status, res))
+            MetricRow(stringResource(R.string.label_sent_frames), status.sentFrames.toString())
+            MetricRow(stringResource(R.string.label_dropped_frames), status.droppedFrames.toString())
             // 有局域网地址时展示本机 IP，便于接收端手动连接
-            if (status.localIp.isNotBlank()) MetricRow("本机 IP", status.localIp)
+            if (status.localIp.isNotBlank()) MetricRow(stringResource(R.string.label_local_ip), status.localIp)
             // 发送设置：音质档位与传输策略，会话级生效；运行中禁用并给出提示
             Spacer(Modifier.height(8.dp))
-            Text("音质", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.quality_section), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             // 4 个档位按两行两列排布，窄屏下按钮文字不拥挤
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -270,7 +307,7 @@ private fun SourceSection(
                     ) {
                         for (q in rowItems) {
                             RoleButton(
-                                label = "${q.displayName} ${q.bitrateKbps}k",
+                                label = "${TextLocalizer.quality(res, q)} ${q.bitrateKbps}k",
                                 selected = q == quality,
                                 enabled = !status.running,
                                 modifier = Modifier.weight(1f),
@@ -283,7 +320,7 @@ private fun SourceSection(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text("传输方式", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.transport_section), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -291,7 +328,7 @@ private fun SourceSection(
             ) {
                 for (p in TransportPolicy.entries) {
                     RoleButton(
-                        label = p.displayName,
+                        label = TextLocalizer.transportPolicy(res, p),
                         selected = p == transportPolicy,
                         enabled = !status.running,
                         modifier = Modifier.weight(1f),
@@ -303,7 +340,7 @@ private fun SourceSection(
             if (status.running) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "会话运行中不可修改，请停止后再改（下次会话生效）",
+                    text = stringResource(R.string.running_readonly_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -312,7 +349,7 @@ private fun SourceSection(
             if (status.message.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = status.message,
+                    text = TextLocalizer.message(res, status.message),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -327,32 +364,28 @@ private fun SourceSection(
                         containerColor = MaterialTheme.colorScheme.error,
                     ),
                 ) {
-                    Text("停止会话")
+                    Text(stringResource(R.string.btn_stop_session))
                 }
             } else {
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
-                    Text("开始会话")
+                    Text(stringResource(R.string.btn_start_session))
                 }
             }
             // 缺少录音权限时的补救入口：重新申请或跳转应用设置
             if (!hasRecordAudio) {
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = onRequestPermissions, modifier = Modifier.fillMaxWidth()) {
-                    Text("申请录音权限")
+                    Text(stringResource(R.string.btn_request_record))
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("打开系统设置授权")
+                    Text(stringResource(R.string.btn_open_app_settings))
                 }
             }
             Spacer(Modifier.height(6.dp))
             // 按权限状态说明开始会话前的授权流程
             Text(
-                text = if (hasRecordAudio) {
-                    "开始会话会请求系统音频捕获授权（媒体投影），用于采集本机正在播放的声音。"
-                } else {
-                    "需要录音权限用于系统音频采集；点击开始会话会先申请权限。"
-                },
+                text = stringResource(if (hasRecordAudio) R.string.source_capture_hint_granted else R.string.source_capture_hint_need),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -376,6 +409,7 @@ private fun ReceiverSection(
     onStart: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val res = LocalContext.current.resources
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             // 自动发现标题栏：右侧“刷新”按钮仅在未运行时可用
@@ -385,18 +419,18 @@ private fun ReceiverSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "自动发现",
+                    text = stringResource(R.string.discovery_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium,
                 )
                 TextButton(onClick = onRefresh, enabled = !status.running) {
-                    Text("刷新")
+                    Text(stringResource(R.string.btn_refresh))
                 }
             }
             // 未发现源设备时给出排查提示
             if (sources.isEmpty()) {
                 Text(
-                    text = "未发现源设备。请确认源端已开始会话、两台设备在同一 Wi-Fi，或手动输入地址。",
+                    text = stringResource(R.string.discovery_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -420,7 +454,11 @@ private fun ReceiverSection(
                                 .clickable(enabled = !status.running) { onSelectSource(src) },
                         ) {
                             Column(Modifier.padding(8.dp)) {
-                                Text(src.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    TextLocalizer.sourceName(res, src.name),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
                                 Text(
                                     text = src.endpoint,
                                     style = MaterialTheme.typography.bodySmall,
@@ -437,20 +475,20 @@ private fun ReceiverSection(
     // 手动连接卡片：点击发现项会自动填入地址，也可直接输入源端 IP 或 IP:端口
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("连接源端", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.connect_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(8.dp))
             // 源地址输入框：运行中锁定，防止会话期间修改连接目标
             OutlinedTextField(
                 value = manualAddress,
                 onValueChange = onManualAddressChange,
-                label = { Text("源地址（IP 或 IP:端口，默认 57421）") },
+                label = { Text(stringResource(R.string.addr_label)) },
                 singleLine = true,
                 enabled = !status.running,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "也可点击上方发现的设备自动填入；示例：192.168.1.10 或 10.0.2.2:57450",
+                text = stringResource(R.string.addr_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -464,11 +502,11 @@ private fun ReceiverSection(
                         containerColor = MaterialTheme.colorScheme.error,
                     ),
                 ) {
-                    Text("停止会话")
+                    Text(stringResource(R.string.btn_stop_session))
                 }
             } else {
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
-                    Text("开始会话")
+                    Text(stringResource(R.string.btn_start_session))
                 }
             }
         }
@@ -477,40 +515,40 @@ private fun ReceiverSection(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             // 接收端同步指标：延迟/缓冲/端到端/同步误差与帧统计
-            Text("接收状态与指标", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.receiver_status_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
-            MetricRow("状态", status.stateText)
+            MetricRow(stringResource(R.string.label_state), TextLocalizer.state(res, status.stateText))
             // 会话附加信息/错误提示
             if (status.message.isNotBlank()) {
                 Text(
-                    text = status.message,
+                    text = TextLocalizer.message(res, status.message),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             // 当前同步延迟与自适应建议延迟（无建议时显示 —）
-            MetricRow("当前延迟 D", "${status.delayMs} ms")
-            MetricRow("建议延迟", if (status.suggestedDelayMs > 0) "${status.suggestedDelayMs} ms" else "—")
+            MetricRow(stringResource(R.string.label_delay_d), "${status.delayMs} ms")
+            MetricRow(stringResource(R.string.label_suggested_delay), if (status.suggestedDelayMs > 0) "${status.suggestedDelayMs} ms" else "—")
             // 往返时延、抖动缓冲深度、端到端延迟与同步误差
-            MetricRow("RTT", "${status.rttMs} ms")
-            MetricRow("缓冲帧数", status.bufferedFrames.toString())
-            MetricRow("端到端延迟", "${status.e2eLatencyMs} ms")
-            MetricRow("同步误差", "${status.syncErrorMs} ms")
+            MetricRow(stringResource(R.string.label_rtt), "${status.rttMs} ms")
+            MetricRow(stringResource(R.string.label_buffered_frames), status.bufferedFrames.toString())
+            MetricRow(stringResource(R.string.label_e2e_latency), "${status.e2eLatencyMs} ms")
+            MetricRow(stringResource(R.string.label_sync_error), "${status.syncErrorMs} ms")
             // 帧计数与异常统计：已收/已播、迟到、丢包与欠载
-            MetricRow("已接收帧", status.receivedFrames.toString())
-            MetricRow("已播放帧", status.playedFrames.toString())
-            MetricRow("迟到帧", status.lateFrames.toString())
-            MetricRow("丢包", status.lossFrames.toString())
-            MetricRow("欠载", status.underruns.toString())
+            MetricRow(stringResource(R.string.label_received_frames), status.receivedFrames.toString())
+            MetricRow(stringResource(R.string.label_played_frames), status.playedFrames.toString())
+            MetricRow(stringResource(R.string.label_late_frames), status.lateFrames.toString())
+            MetricRow(stringResource(R.string.label_loss), status.lossFrames.toString())
+            MetricRow(stringResource(R.string.label_underruns), status.underruns.toString())
             // 接收到的音质/编码与当前传输方式（仅展示，由源端会话协商决定）
-            MetricRow("当前音质", status.quality.displayName)
-            MetricRow("编码/码率", encodeText(status))
+            MetricRow(stringResource(R.string.label_current_quality), TextLocalizer.quality(res, status.quality))
+            MetricRow(stringResource(R.string.label_codec_bitrate), encodeText(status))
             MetricRow(
-                "传输方式",
-                if (status.transportMode == TransportMode.MULTICAST) "组播" else "单播",
+                stringResource(R.string.label_transport),
+                TextLocalizer.transportMode(res, status.transportMode),
             )
             // 本机 IP（便于两端核对是否处于同一网段）
-            if (status.localIp.isNotBlank()) MetricRow("本机 IP", status.localIp)
+            if (status.localIp.isNotBlank()) MetricRow(stringResource(R.string.label_local_ip), status.localIp)
         }
     }
 }
@@ -524,14 +562,14 @@ private fun PeerListCard(peers: List<SyncStatus.PeerStatus>) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Text(
-                text = "接收端列表（${peers.size}）",
+                text = stringResource(R.string.peer_list_title, peers.size),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.height(6.dp))
             if (peers.isEmpty()) {
                 Text(
-                    text = "暂无接收端",
+                    text = stringResource(R.string.peer_list_empty),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -564,16 +602,21 @@ private fun PeerListCard(peers: List<SyncStatus.PeerStatus>) {
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = "RTT ${peer.rttMs}ms · 丢帧 ${peer.lossFrames} · 迟到 ${peer.lateFrames} · 缓冲 ${peer.bufferedFrames}",
+                                    text = stringResource(
+                                        R.string.peer_metrics,
+                                        peer.rttMs,
+                                        peer.lossFrames,
+                                        peer.lateFrames,
+                                        peer.bufferedFrames,
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = if (peer.mcastConfirmed) {
-                                        "组播已确认 · 组播帧 ${peer.multicastRxFrames}"
-                                    } else {
-                                        "组播未确认 · 组播帧 ${peer.multicastRxFrames}"
-                                    },
+                                    text = stringResource(
+                                        if (peer.mcastConfirmed) R.string.peer_mcast_confirmed else R.string.peer_mcast_unconfirmed,
+                                        peer.multicastRxFrames,
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -592,12 +635,12 @@ private fun encodeText(status: SyncStatus): String {
 }
 
 /** 发送端传输方式展示文案：区分强制单播、组播、自动回退与自动探测中，组播时附带组地址与端口。 */
-private fun sourceTransportText(status: SyncStatus): String {
+private fun sourceTransportText(status: SyncStatus, res: android.content.res.Resources): String {
     val mode = when {
-        status.transportPolicy == TransportPolicy.UNICAST -> "单播"
-        status.transportMode == TransportMode.MULTICAST -> "组播"
-        status.transportFallback -> "单播（自动回退）"
-        else -> "单播（自动探测中）"
+        status.transportPolicy == TransportPolicy.UNICAST -> res.getString(R.string.transport_unicast)
+        status.transportMode == TransportMode.MULTICAST -> res.getString(R.string.transport_multicast)
+        status.transportFallback -> res.getString(R.string.transport_unicast_fallback)
+        else -> res.getString(R.string.transport_unicast_probing)
     }
     // 仅在实际使用组播且组地址有效时追加组播端点，便于排查网络问题
     return if (status.transportMode == TransportMode.MULTICAST && status.multicastGroup.isNotBlank()) {
@@ -614,17 +657,17 @@ private fun sourceTransportText(status: SyncStatus): String {
 private fun BatteryCard(onOpenBatterySettings: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("后台保活", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.battery_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "关闭电池优化可降低锁屏/后台时被系统限制采集或播放的概率。",
+                text = stringResource(R.string.battery_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
             // 由宿主 Activity 打开系统电池优化设置页
             OutlinedButton(onClick = onOpenBatterySettings, modifier = Modifier.fillMaxWidth()) {
-                Text("关闭电池优化（推荐）")
+                Text(stringResource(R.string.battery_button))
             }
         }
     }

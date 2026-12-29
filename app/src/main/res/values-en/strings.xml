@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Audio Sync</string>
+
+    <string name="subtitle">LAN Wi-Fi audio sync · 1 source + multiple receivers</string>
+    <string name="language_system">System</string>
+    <string name="language_chinese">中文</string>
+    <string name="language_english">English</string>
+
+    <string name="role_title">Role</string>
+    <string name="role_source">Source: capture and take over audio</string>
+    <string name="role_receiver">Receiver: receive and play in sync</string>
+    <string name="role_source_short">Source</string>
+    <string name="role_receiver_short">Receiver</string>
+    <string name="role_running_hint">Cannot switch role while a session is running. Stop the session first.</string>
+
+    <string name="source_status_title">Source Status</string>
+    <string name="label_state">Status</string>
+    <string name="label_takeover">Local Takeover</string>
+    <string name="label_current_quality">Current Quality</string>
+    <string name="label_delay_d">Current Delay D</string>
+    <string name="label_codec_bitrate">Codec / Bitrate</string>
+    <string name="label_transport">Transport</string>
+    <string name="label_sent_frames">Sent Frames</string>
+    <string name="label_dropped_frames">Dropped</string>
+    <string name="label_local_ip">Local IP</string>
+    <string name="quality_section">Quality</string>
+    <string name="transport_section">Transport</string>
+    <string name="running_readonly_hint">Cannot change while running. Stop the session to edit (takes effect next session).</string>
+    <string name="btn_stop_session">Stop Session</string>
+    <string name="btn_start_session">Start Session</string>
+    <string name="btn_request_record">Grant Audio Permission</string>
+    <string name="btn_open_app_settings">Open App Settings</string>
+    <string name="source_capture_hint_granted">Starting a session asks for system audio capture (MediaProjection) permission to capture audio playing on this device.</string>
+    <string name="source_capture_hint_need">Audio permission is required for system audio capture. Starting a session will request it first.</string>
+
+    <string name="discovery_title">Auto Discovery</string>
+    <string name="btn_refresh">Refresh</string>
+    <string name="discovery_empty">No source found. Make sure the source session is running and both devices are on the same Wi-Fi, or enter the address manually.</string>
+    <string name="connect_title">Connect to Source</string>
+    <string name="addr_label">Source address (IP or IP:port, default 57421)</string>
+    <string name="addr_hint">Or tap a discovered device above. Example: 192.168.1.10 or 10.0.2.2:57450</string>
+    <string name="receiver_status_title">Receiver Status and Metrics</string>
+    <string name="label_suggested_delay">Suggested Delay</string>
+    <string name="label_rtt">RTT</string>
+    <string name="label_buffered_frames">Buffered Frames</string>
+    <string name="label_e2e_latency">End-to-End Latency</string>
+    <string name="label_sync_error">Sync Error</string>
+    <string name="label_received_frames">Received Frames</string>
+    <string name="label_played_frames">Played Frames</string>
+    <string name="label_late_frames">Late Frames</string>
+    <string name="label_loss">Packet Loss</string>
+    <string name="label_underruns">Underruns</string>
+
+    <string name="peer_list_title">Receivers (%1$d)</string>
+    <string name="peer_list_empty">No receivers yet</string>
+    <string name="peer_metrics">RTT %1$dms · Loss %2$d · Late %3$d · Buffer %4$d</string>
+    <string name="peer_mcast_confirmed">Multicast confirmed · Rx %1$d</string>
+    <string name="peer_mcast_unconfirmed">Multicast unconfirmed · Rx %1$d</string>
+
+    <string name="battery_title">Background Keep-Alive</string>
+    <string name="battery_desc">Disabling battery optimization reduces the chance of capture or playback being restricted while locked or in the background.</string>
+    <string name="battery_button">Disable Battery Optimization (Recommended)</string>
+    <string name="footer_hint">Both devices must be on the same Wi-Fi/hotspot with AP isolation and VPN disabled.</string>
+
+    <string name="transport_unicast">Unicast</string>
+    <string name="transport_multicast">Multicast</string>
+    <string name="transport_auto">Auto</string>
+    <string name="transport_unicast_fallback">Unicast (auto fallback)</string>
+    <string name="transport_unicast_probing">Unicast (probing)</string>
+    <string name="quality_lossless">Lossless</string>
+    <string name="quality_high">High</string>
+    <string name="quality_standard">Standard</string>
+    <string name="quality_low">Data Saver</string>
+
+    <string name="state_idle">Not started</string>
+    <string name="state_starting">Starting…</string>
+    <string name="state_start_failed">Failed to start</string>
+    <string name="state_source_running">Running · receivers: %1$d</string>
+    <string name="state_connecting">Connecting</string>
+    <string name="state_connected_syncing">Connected · Syncing</string>
+    <string name="state_connected_wait_sync">Connected · Waiting for clock sync</string>
+    <string name="state_reconnecting">Reconnecting</string>
+
+    <string name="takeover_disabled">Off</string>
+    <string name="takeover_waiting">Waiting for media audio…</string>
+    <string name="takeover_verifying">Taking over…</string>
+    <string name="takeover_active">Active: local audio delayed to sync</string>
+    <string name="takeover_capture_silenced">Cannot take over; local volume restored</string>
+    <string name="takeover_alarm_silent">Alarm volume is 0; cannot play locally</string>
+    <string name="takeover_unavailable">Only available with system audio capture</string>
+    <string name="takeover_failed">Local delayed playback failed; local volume restored</string>
+
+    <string name="msg_role_running">Session is running. Stop it before switching role.</string>
+    <string name="msg_record_denied">Audio permission not granted; cannot capture system audio.</string>
+    <string name="msg_projection_denied">System audio capture permission not granted.</string>
+    <string name="msg_projection_unsupported">This device does not support system audio capture.</string>
+    <string name="msg_invalid_address">Enter a valid source address (e.g. 192.168.1.10 or 192.168.1.10:57421).</string>
+    <string name="msg_start_receiver_failed">Failed to start receiver service.</string>
+    <string name="msg_start_source_failed">Failed to start source service.</string>
+
+    <string name="err_audio_port_bind_fmt">Failed to bind audio port %1$d</string>
+    <string name="err_audio_port_bind">Failed to bind audio port</string>
+    <string name="err_encoding_pipeline">Failed to start encoding pipeline</string>
+    <string name="err_capture_start_plain">Failed to start system audio capture</string>
+    <string name="err_source_addr_invalid">Invalid source address: %1$s</string>
+    <string name="err_source_addr_unresolved">Cannot resolve source address: %1$s</string>
+    <string name="err_no_projection_data">Missing system audio capture permission data</string>
+    <string name="err_unsupported">Device does not support system audio capture</string>
+    <string name="err_projection_failed">Failed to get system audio capture permission. Please grant it again.</string>
+    <string name="err_missing_host">Missing source address</string>
+    <string name="err_foreground_failed">Failed to start foreground service: %1$s</string>
+    <string name="err_playback">Playback error: %1$s</string>
+    <string name="err_opus_retry">Opus decoder error, retrying</string>
+    <string name="err_opus_init">Failed to initialize Opus decoder</string>
+    <string name="err_player_retry">Audio player error, retrying</string>
+    <string name="err_player_start">Failed to start audio player</string>
+    <string name="err_discovery_bind">Failed to bind discovery port %1$d. Enter the source address manually.</string>
+    <string name="err_capture_config">Failed to build audio capture config: %1$s</string>
+    <string name="err_capture_buf">Failed to create audio capture (invalid buffer: minBuf=%1$d)</string>
+    <string name="err_capture_create">Failed to create audio capture: %1$s</string>
+    <string name="err_capture_init_state">Audio capture init failed, state=%1$d</string>
+    <string name="err_capture_rate">Actual capture rate is %1$dHz (requested %2$dHz); sync cannot be guaranteed</string>
+    <string name="err_capture_start">Failed to start audio capture: %1$s</string>
+    <string name="err_capture_interrupted">Audio capture interrupted: AudioRecord consecutive failures: %1$d</string>
+    <string name="default_source_name">Source device</string>
+
+    <string name="notification_channel_name">Audio Sync Service</string>
+    <string name="notification_channel_desc">Keeps the LAN audio sync session running in the foreground</string>
+    <string name="notification_title_fmt">Audio Sync · %1$s</string>
+    <string name="notification_stop">Stop</string>
+</resources>

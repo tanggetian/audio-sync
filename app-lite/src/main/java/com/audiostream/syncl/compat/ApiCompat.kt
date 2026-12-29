@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.syncl.R
 
 /**
@@ -28,15 +29,16 @@ internal object Api26 {
     /** 前台服务通知渠道 ID（与旧版通知去重键无关）。 */
     const val CHANNEL_ID = "syncl_service"
 
-    /** 创建低重要性通知渠道（已存在则跳过），供前台服务常驻通知使用。 */
-    fun createChannel(manager: NotificationManager) {
+    /** 创建低重要性通知渠道（已存在则跳过），供前台服务常驻通知使用；名称按当前语言本地化。 */
+    fun createChannel(context: Context, manager: NotificationManager) {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val lctx = AppLanguage.wrap(context)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "音频同步 L 接收服务",
+            lctx.getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "保持局域网音频同步接收会话在后台运行"
+            description = lctx.getString(R.string.notification_channel_desc)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }

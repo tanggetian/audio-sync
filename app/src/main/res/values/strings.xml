@@ -1,4 +1,144 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">音频同步</string>
+
+    <!-- 顶部与语言 -->
+    <string name="subtitle">局域网 Wi-Fi 音频同步 · 1 源 + 多接收端</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_chinese">中文</string>
+    <string name="language_english">English</string>
+
+    <!-- 角色 -->
+    <string name="role_title">角色</string>
+    <string name="role_source">发送端：本机采集并接管发声</string>
+    <string name="role_receiver">接收端：接收并同步播放</string>
+    <string name="role_source_short">发送端</string>
+    <string name="role_receiver_short">接收端</string>
+    <string name="role_running_hint">会话运行中不可切换角色，请先停止会话。</string>
+
+    <!-- 发送端 -->
+    <string name="source_status_title">发送端状态</string>
+    <string name="label_state">状态</string>
+    <string name="label_takeover">本机发声接管</string>
+    <string name="label_current_quality">当前音质</string>
+    <string name="label_delay_d">当前延迟 D</string>
+    <string name="label_codec_bitrate">编码/码率</string>
+    <string name="label_transport">传输方式</string>
+    <string name="label_sent_frames">已发送帧</string>
+    <string name="label_dropped_frames">丢帧</string>
+    <string name="label_local_ip">本机 IP</string>
+    <string name="quality_section">音质</string>
+    <string name="transport_section">传输方式</string>
+    <string name="running_readonly_hint">会话运行中不可修改，请停止后再改（下次会话生效）</string>
+    <string name="btn_stop_session">停止会话</string>
+    <string name="btn_start_session">开始会话</string>
+    <string name="btn_request_record">申请录音权限</string>
+    <string name="btn_open_app_settings">打开系统设置授权</string>
+    <string name="source_capture_hint_granted">开始会话会请求系统音频捕获授权（媒体投影），用于采集本机正在播放的声音。</string>
+    <string name="source_capture_hint_need">需要录音权限用于系统音频采集；点击开始会话会先申请权限。</string>
+
+    <!-- 接收端 -->
+    <string name="discovery_title">自动发现</string>
+    <string name="btn_refresh">刷新</string>
+    <string name="discovery_empty">未发现源设备。请确认源端已开始会话、两台设备在同一 Wi-Fi，或手动输入地址。</string>
+    <string name="connect_title">连接源端</string>
+    <string name="addr_label">源地址（IP 或 IP:端口，默认 57421）</string>
+    <string name="addr_hint">也可点击上方发现的设备自动填入；示例：192.168.1.10 或 10.0.2.2:57450</string>
+    <string name="receiver_status_title">接收状态与指标</string>
+    <string name="label_suggested_delay">建议延迟</string>
+    <string name="label_rtt">RTT</string>
+    <string name="label_buffered_frames">缓冲帧数</string>
+    <string name="label_e2e_latency">端到端延迟</string>
+    <string name="label_sync_error">同步误差</string>
+    <string name="label_received_frames">已接收帧</string>
+    <string name="label_played_frames">已播放帧</string>
+    <string name="label_late_frames">迟到帧</string>
+    <string name="label_loss">丢包</string>
+    <string name="label_underruns">欠载</string>
+
+    <!-- 接收端列表 -->
+    <string name="peer_list_title">接收端列表（%1$d）</string>
+    <string name="peer_list_empty">暂无接收端</string>
+    <string name="peer_metrics">RTT %1$dms · 丢帧 %2$d · 迟到 %3$d · 缓冲 %4$d</string>
+    <string name="peer_mcast_confirmed">组播已确认 · 组播帧 %1$d</string>
+    <string name="peer_mcast_unconfirmed">组播未确认 · 组播帧 %1$d</string>
+
+    <!-- 保活与底部 -->
+    <string name="battery_title">后台保活</string>
+    <string name="battery_desc">关闭电池优化可降低锁屏/后台时被系统限制采集或播放的概率。</string>
+    <string name="battery_button">关闭电池优化（推荐）</string>
+    <string name="footer_hint">两台设备需在同一 Wi-Fi/热点，关闭 AP 隔离或 VPN。</string>
+
+    <!-- 传输与音质枚举 -->
+    <string name="transport_unicast">单播</string>
+    <string name="transport_multicast">组播</string>
+    <string name="transport_auto">自动</string>
+    <string name="transport_unicast_fallback">单播（自动回退）</string>
+    <string name="transport_unicast_probing">单播（自动探测中）</string>
+    <string name="quality_lossless">无损</string>
+    <string name="quality_high">高</string>
+    <string name="quality_standard">标准</string>
+    <string name="quality_low">省流</string>
+
+    <!-- 会话状态 -->
+    <string name="state_idle">未启动</string>
+    <string name="state_starting">正在启动…</string>
+    <string name="state_start_failed">启动失败</string>
+    <string name="state_source_running">已启动 · 接收端 %1$d</string>
+    <string name="state_connecting">连接中</string>
+    <string name="state_connected_syncing">已连接 · 同步中</string>
+    <string name="state_connected_wait_sync">已连接 · 等待时钟同步</string>
+    <string name="state_reconnecting">重连中</string>
+
+    <!-- 本机发声接管状态 -->
+    <string name="takeover_disabled">已关闭</string>
+    <string name="takeover_waiting">等待媒体声…</string>
+    <string name="takeover_verifying">正在接管…</string>
+    <string name="takeover_active">已接管：本机发声已延后对齐</string>
+    <string name="takeover_capture_silenced">无法接管，已恢复本机音量</string>
+    <string name="takeover_alarm_silent">闹钟音量为 0，无法本机播放</string>
+    <string name="takeover_unavailable">仅系统音频采集时可用</string>
+    <string name="takeover_failed">本地延迟播放失败，已恢复本机音量</string>
+
+    <!-- ViewModel 提示 -->
+    <string name="msg_role_running">会话运行中，请先停止再切换角色</string>
+    <string name="msg_record_denied">未授予录音权限，无法采集系统音频</string>
+    <string name="msg_projection_denied">未授予系统音频捕获权限</string>
+    <string name="msg_projection_unsupported">当前设备不支持系统音频捕获</string>
+    <string name="msg_invalid_address">请输入合法的源地址（如 192.168.1.10 或 192.168.1.10:57421）</string>
+    <string name="msg_start_receiver_failed">启动接收端服务失败</string>
+    <string name="msg_start_source_failed">启动发送端服务失败</string>
+
+    <!-- 核心/服务错误文案（按模板翻译） -->
+    <string name="err_audio_port_bind_fmt">音频端口 %1$d 绑定失败</string>
+    <string name="err_audio_port_bind">音频端口绑定失败</string>
+    <string name="err_encoding_pipeline">编码管线启动失败</string>
+    <string name="err_capture_start_plain">系统音频采集启动失败</string>
+    <string name="err_source_addr_invalid">源地址无效：%1$s</string>
+    <string name="err_source_addr_unresolved">无法解析源地址：%1$s</string>
+    <string name="err_no_projection_data">缺少系统音频授权数据</string>
+    <string name="err_unsupported">设备不支持系统音频捕获</string>
+    <string name="err_projection_failed">获取系统音频授权失败，请重新授权</string>
+    <string name="err_missing_host">缺少源地址</string>
+    <string name="err_foreground_failed">前台服务启动失败：%1$s</string>
+    <string name="err_playback">播放异常：%1$s</string>
+    <string name="err_opus_retry">Opus 解码器异常，重试中</string>
+    <string name="err_opus_init">Opus 解码器初始化失败</string>
+    <string name="err_player_retry">音频播放器异常，重试中</string>
+    <string name="err_player_start">音频播放器启动失败</string>
+    <string name="err_discovery_bind">发现端口 %1$d 绑定失败，可手动输入源地址连接</string>
+    <string name="err_capture_config">构建系统音频捕获配置失败：%1$s</string>
+    <string name="err_capture_buf">无法创建系统音频采集（缓冲区无效：minBuf=%1$d）</string>
+    <string name="err_capture_create">创建系统音频采集失败：%1$s</string>
+    <string name="err_capture_init_state">系统音频采集初始化失败 state=%1$d</string>
+    <string name="err_capture_rate">系统音频实际采样率为 %1$dHz（请求 %2$dHz），无法保证同步</string>
+    <string name="err_capture_start">系统音频采集启动失败：%1$s</string>
+    <string name="err_capture_interrupted">系统音频采集中断：AudioRecord 连续 %1$d 次读取失败</string>
+    <string name="default_source_name">源设备</string>
+
+    <!-- 通知 -->
+    <string name="notification_channel_name">音频同步服务</string>
+    <string name="notification_channel_desc">保持局域网音频同步会话在前台运行</string>
+    <string name="notification_title_fmt">音频同步 · %1$s</string>
+    <string name="notification_stop">停止</string>
 </resources>

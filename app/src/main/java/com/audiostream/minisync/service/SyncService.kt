@@ -19,6 +19,8 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.audiostream.minisync.MainActivity
+import com.audiostream.minisync.R
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.SyncEngine
@@ -26,6 +28,7 @@ import com.audiostream.minisync.core.SyncRole
 import com.audiostream.minisync.core.SyncStatus
 import com.audiostream.minisync.core.TransportPolicy
 import com.audiostream.minisync.transport.UdpPort
+import com.audiostream.minisync.util.TextLocalizer
 import java.util.concurrent.Executors
 
 /**
@@ -53,11 +56,12 @@ class SyncService : Service() {
     /** 前台通知是否处于激活状态；为 false 时周期刷新任务不更新通知。 */
     @Volatile private var notificationActive = false
 
-    /** 通知去重键：角色、状态文案、错误信息都未变化时无需重新 notify。 */
+    /** 通知去重键：角色、状态文案、错误信息与语言都未变化时无需重新 notify。 */
     private data class NotificationKey(
         val role: SyncRole,
         val stateText: String,
         val message: String,
+        val language: String,
     )
 
     /** 上一次成功提交给 NotificationManager 的通知键；仅在提交成功后更新，失败时保留旧值以便重试。 */
@@ -437,9 +441,14 @@ class SyncService : Service() {
         }
     }
 
-    /** 从状态快照中提取用于通知去重的关键字段。 */
+    /** 从状态快照中提取用于通知去重的关键字段（含语言，切换语言后下一次刷新会重绘通知）。 */
     private fun notificationKeyOf(status: SyncStatus) =
-        NotificationKey(role = status.role, stateText = status.stateText, message = status.message)
+        NotificationKey(
+            role = status.role,
+            stateText = status.stateText,
+            message = status.message,
+            language = AppLanguage.load(this).key,
+        )
 
     /** 立即提交当前状态对应的通知；仅在提交成功后更新去重键，失败时保留旧键以便周期任务重试。 */
     private fun updateNotificationNow(status: SyncStatus) {
@@ -467,20 +476,21 @@ class SyncService : Service() {
             Intent(this, SyncService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val roleName = if (status.role == SyncRole.SOURCE) "发送端" else "接收端"
-        val text = if (status.message.isNotBlank()) {
-            "${status.stateText} · ${status.message}"
-        } else {
-            status.stateText
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("音频同步 · $roleName")
+        // 通知文案使用当前语言资源（AppLanguage 包装后的 Context）
+        val lctx = AppLanguage.wrap(this)
+        val res = lctx.resources
+        val roleName = res.getString(if (status.role == SyncRole.SOURCE) R.string.role_source_short else R.string.role_receiver_short)
+        val stateText = TextLocalizer.state(res, status.stateText)
+        val msgText = TextLocalizer.message(res, status.message)
+        val text = if (msgText.isNotBlank()) "$stateText · $msgText" else stateText
+        return NotificationCompat.Builder(lctx, CHANNEL_ID)
+            .setContentTitle(res.getString(R.string.notification_title_fmt, roleName))
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, res.getString(R.string.notification_stop), stopIntent)
             .build()
     }
 
@@ -488,12 +498,13 @@ class SyncService : Service() {
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val lctx = AppLanguage.wrap(this)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "音频同步服务",
+            lctx.getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "保持局域网音频同步会话在前台运行"
+            description = lctx.getString(R.string.notification_channel_desc)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }

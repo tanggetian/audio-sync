@@ -18,6 +18,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.audiostream.syncl.compat.Api33
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.core.DiscoveredSource
 import com.audiostream.minisync.core.DiscoveryCodec
@@ -30,6 +31,7 @@ import com.audiostream.syncl.receiver.ReceiverStatus
 import com.audiostream.syncl.service.ReceiverService
 import com.audiostream.minisync.transport.DiscoveryManager
 import com.audiostream.syncl.transport.UdpPort
+import com.audiostream.syncl.util.Localizer
 
 /**
  * 接收端主界面（纯原生 View，无 Compose/AndroidX 依赖）：
@@ -44,6 +46,7 @@ class MainActivity : Activity() {
     private lateinit var statusMessage: TextView
     private lateinit var addressInput: EditText
     private lateinit var startStopButton: Button
+    private lateinit var languageButton: Button
     private lateinit var discoveryStatus: TextView
     private lateinit var sourcesContainer: LinearLayout
     private lateinit var infoText: TextView
@@ -98,6 +101,11 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 语言选择在 base context 生效：界面重建后按当前语言加载资源。 */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -110,6 +118,18 @@ class MainActivity : Activity() {
         discoveryStatus = findViewById(R.id.discoveryStatus)
         sourcesContainer = findViewById(R.id.sourcesContainer)
         infoText = findViewById(R.id.infoText)
+        languageButton = findViewById(R.id.languageButton)
+        updateLanguageButton()
+        // 语言按钮循环切换：跟随系统 → 中文 → English → 跟随系统
+        languageButton.setOnClickListener {
+            val next = when (AppLanguage.load(this)) {
+                AppLanguage.SYSTEM -> AppLanguage.CHINESE
+                AppLanguage.CHINESE -> AppLanguage.ENGLISH
+                AppLanguage.ENGLISH -> AppLanguage.SYSTEM
+            }
+            AppLanguage.save(this, next)
+            recreate()
+        }
 
         // 恢复上次输入的源地址，减少重复输入
         val saved = prefs?.getString(KEY_ADDRESS, "") ?: ""
@@ -233,7 +253,7 @@ class MainActivity : Activity() {
         startStopButton.text = getString(if (s.running) R.string.stop_receive else R.string.start_receive)
         addressInput.isEnabled = !s.running
 
-        statusText.text = s.stateText
+        statusText.text = Localizer.state(resources, s.stateText)
         val statusColor = when {
             s.stateText.contains("同步中") -> R.color.success
             s.stateText.contains("失败") -> R.color.error
@@ -242,7 +262,7 @@ class MainActivity : Activity() {
         }
         statusText.setTextColor(color(statusColor))
 
-        val msg = if (uiMessage.isNotBlank()) uiMessage else s.message
+        val msg = if (uiMessage.isNotBlank()) uiMessage else Localizer.message(resources, s.message)
         if (msg.isBlank()) {
             statusMessage.visibility = View.GONE
         } else {
@@ -260,29 +280,25 @@ class MainActivity : Activity() {
         val hostPort = if (s.host.isBlank()) "—" else "${s.host}:${s.port}"
         val localIp = s.localIp.ifBlank { "—" }
         val codec = if (s.codecName.isBlank()) "—" else "${s.codecName} · ${s.bitrateKbps} kbps · ${s.frameDurationMs} ms"
-        val policy = when (s.transportPolicy) {
-            TransportPolicy.AUTO -> "自动"
-            TransportPolicy.MULTICAST -> "组播"
-            TransportPolicy.UNICAST -> "单播"
-        }
+        val policy = Localizer.policy(resources, s.transportPolicy)
         val transport = if (s.transportMode == TransportMode.MULTICAST) {
             val group = s.multicastGroup.ifBlank { "—" }
-            "组播 $group:${s.multicastPort}（策略：$policy）"
+            getString(R.string.transport_multicast_fmt, group, s.multicastPort, policy)
         } else {
-            "单播（策略：$policy）"
+            getString(R.string.transport_unicast_fmt, policy)
         }
         val sb = StringBuilder()
-        sb.append("源端：").append(hostPort).append('\n')
-        sb.append("本机 IP：").append(localIp).append('\n')
-        sb.append("会话延迟：").append(s.delayMs).append(" ms\n")
-        sb.append("编码格式：").append(codec).append('\n')
-        sb.append("传输方式：").append(transport).append('\n')
-        sb.append("抖动缓冲：").append(s.bufferedFrames).append(" 帧\n")
-        sb.append("RTT：").append(s.rttMs).append(" ms\n")
-        sb.append("同步误差：").append(s.syncErrorMs).append(" ms\n")
-        sb.append("收帧 / 播帧：").append(s.receivedFrames).append(" / ").append(s.playedFrames).append('\n')
-        sb.append("丢帧 / 迟到 / 欠载：").append(s.lossFrames).append(" / ").append(s.lateFrames).append(" / ").append(s.underruns).append('\n')
-        sb.append("建议延迟：").append(s.suggestedDelayMs).append(" ms")
+        sb.append(getString(R.string.info_source, hostPort)).append('\n')
+        sb.append(getString(R.string.info_local_ip, localIp)).append('\n')
+        sb.append(getString(R.string.info_delay, s.delayMs)).append('\n')
+        sb.append(getString(R.string.info_codec, codec)).append('\n')
+        sb.append(getString(R.string.info_transport, transport)).append('\n')
+        sb.append(getString(R.string.info_buffer, s.bufferedFrames)).append('\n')
+        sb.append(getString(R.string.info_rtt, s.rttMs)).append('\n')
+        sb.append(getString(R.string.info_sync_error, s.syncErrorMs)).append('\n')
+        sb.append(getString(R.string.info_frames, s.receivedFrames, s.playedFrames)).append('\n')
+        sb.append(getString(R.string.info_loss, s.lossFrames, s.lateFrames, s.underruns)).append('\n')
+        sb.append(getString(R.string.info_suggested, s.suggestedDelayMs))
         return sb.toString()
     }
 
@@ -295,7 +311,11 @@ class MainActivity : Activity() {
                 discoveryStatus.text = getString(R.string.discovery_running)
             }
             discovery == null -> {
-                discoveryStatus.text = if (discoveryError.isNotBlank()) discoveryError else getString(R.string.discovery_idle)
+                discoveryStatus.text = if (discoveryError.isNotBlank()) {
+                    Localizer.message(resources, discoveryError)
+                } else {
+                    getString(R.string.discovery_idle)
+                }
             }
             sources.isEmpty() -> {
                 discoveryStatus.text = getString(R.string.discovery_searching)
@@ -312,7 +332,7 @@ class MainActivity : Activity() {
     /** 构造单个发现项：显示设备名与端点，点击后填入地址输入框。 */
     private fun buildSourceRow(src: DiscoveredSource): TextView {
         val tv = TextView(this)
-        tv.text = getString(R.string.source_item, src.name, src.endpoint)
+        tv.text = getString(R.string.source_item, Localizer.sourceName(resources, src.name), src.endpoint)
         tv.textSize = 15f
         tv.setTextColor(color(R.color.text_primary))
         tv.setLineSpacing(0f, 1.15f)
@@ -428,6 +448,18 @@ class MainActivity : Activity() {
             if (lock?.isHeld == true) lock.release()
         } catch (_: Throwable) {
         }
+    }
+
+    /** 刷新语言按钮文案：语言：跟随系统 / 中文 / English。 */
+    private fun updateLanguageButton() {
+        val label = getString(
+            when (AppLanguage.load(this)) {
+                AppLanguage.SYSTEM -> R.string.lang_system
+                AppLanguage.CHINESE -> R.string.lang_chinese
+                AppLanguage.ENGLISH -> R.string.lang_english
+            },
+        )
+        languageButton.text = getString(R.string.language_button, label)
     }
 
     /** 收起软键盘（点击开始或选中发现项后调用）。 */

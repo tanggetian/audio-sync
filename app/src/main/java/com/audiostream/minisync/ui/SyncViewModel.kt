@@ -8,6 +8,8 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.audiostream.minisync.R
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.core.AudioQuality
 import com.audiostream.minisync.core.DiscoveredSource
@@ -65,9 +67,24 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private val _message = MutableStateFlow("")
     val message: StateFlow<String> = _message
 
+    // 当前界面语言：跟随系统 / 中文 / English（界面重建后按该偏好应用资源）
+    private val _language = MutableStateFlow(AppLanguage.load(app))
+    val language: StateFlow<AppLanguage> = _language
+
     // 当前是否已持有录音权限，用于发送端提示与授权入口显隐
     private val _hasRecordAudio = MutableStateFlow(PermissionManager.hasRecordAudio(app))
     val hasRecordAudio: StateFlow<Boolean> = _hasRecordAudio
+
+    /** 读取当前语言对应的字符串资源（服务/界面提示统一走这里）。 */
+    private fun tr(id: Int, vararg args: Any): String = AppLanguage.wrap(app).getString(id, *args)
+
+    /** 切换界面语言并持久化；清空旧语言提示，界面由 Activity 重建后生效。 */
+    fun selectLanguage(lang: AppLanguage) {
+        if (_language.value == lang) return
+        AppLanguage.save(app, lang)
+        _language.value = lang
+        _message.value = ""
+    }
 
     // 界面是否在前台：退后台停止自动发现与组播锁，回前台恢复
     private val _uiActive = MutableStateFlow(true)
@@ -110,7 +127,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     /** 切换角色并持久化；会话运行中禁止切换，重复选择当前角色直接忽略。 */
     fun selectRole(r: SyncRole) {
         if (SyncRuntime.status.value.running) {
-            _message.value = "会话运行中，请先停止再切换角色"
+            _message.value = tr(R.string.msg_role_running)
             return
         }
         if (_role.value == r) return
@@ -122,7 +139,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     /** 切换音质档位并持久化；会话运行中禁止修改，重复选择当前档位直接忽略。 */
     fun selectQuality(q: AudioQuality) {
         if (SyncRuntime.status.value.running) {
-            _message.value = "会话运行中不可修改，请停止后再改（下次会话生效）"
+            _message.value = tr(R.string.running_readonly_hint)
             return
         }
         if (_quality.value == q) return
@@ -134,7 +151,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     /** 切换传输策略并持久化；会话运行中禁止修改，重复选择当前策略直接忽略。 */
     fun selectTransportPolicy(p: TransportPolicy) {
         if (SyncRuntime.status.value.running) {
-            _message.value = "会话运行中不可修改，请停止后再改（下次会话生效）"
+            _message.value = tr(R.string.running_readonly_hint)
             return
         }
         if (_transportPolicy.value == p) return
@@ -150,17 +167,17 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 录音权限被拒时在界面展示错误提示。 */
     fun onRecordAudioDenied() {
-        _message.value = "未授予录音权限，无法采集系统音频"
+        _message.value = tr(R.string.msg_record_denied)
     }
 
     /** 系统音频捕获（媒体投影）授权被拒时展示提示。 */
     fun onProjectionDenied() {
-        _message.value = "未授予系统音频捕获权限"
+        _message.value = tr(R.string.msg_projection_denied)
     }
 
     /** 当前设备不支持系统音频捕获时展示提示。 */
     fun onProjectionUnsupported() {
-        _message.value = "当前设备不支持系统音频捕获"
+        _message.value = tr(R.string.msg_projection_unsupported)
     }
 
     /** 手动编辑源地址：更新输入、清除已选源端与旧提示，避免选中态与输入不一致。 */
@@ -261,13 +278,13 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         if (SyncRuntime.status.value.running) return
         val hp = DiscoveryCodec.parseManualAddress(_manualAddress.value)
         if (hp == null) {
-            _message.value = "请输入合法的源地址（如 192.168.1.10 或 192.168.1.10:57421）"
+            _message.value = tr(R.string.msg_invalid_address)
             return
         }
         _message.value = ""
         stopDiscovery()
         if (!SyncService.startReceiver(app, hp.host, hp.port, deviceName())) {
-            _message.value = "启动接收端服务失败"
+            _message.value = tr(R.string.msg_start_receiver_failed)
             // startForegroundService 失败时没有状态流变化，主动恢复自动发现
             if (_role.value == SyncRole.RECEIVER && !SyncRuntime.status.value.running) {
                 updateDiscovery(true)
@@ -280,7 +297,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         if (SyncRuntime.status.value.running) return
         _message.value = ""
         if (!SyncService.startSource(app, resultCode, data, deviceName(), _quality.value, _transportPolicy.value)) {
-            _message.value = "启动发送端服务失败"
+            _message.value = tr(R.string.msg_start_source_failed)
         }
     }
 

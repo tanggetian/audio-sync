@@ -27,6 +27,20 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
+        <Button
+            android:id="@+id/languageButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="@color/primary"
+            android:minWidth="0dp"
+            android:minHeight="36dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:text="@string/lang_system"
+            android:textColor="@color/white"
+            android:textSize="12sp" />
+
         <!-- 状态卡片 -->
         <LinearLayout
             android:layout_width="match_parent"

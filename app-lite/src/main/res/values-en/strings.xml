@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Audio Sync L</string>
+    <string name="subtitle">Lightweight receiver · Android 5.1+</string>
+
+    <string name="language_button">Language: %1$s</string>
+    <string name="lang_system">System</string>
+    <string name="lang_chinese">中文</string>
+    <string name="lang_english">English</string>
+
+    <string name="state_idle">Not started</string>
+    <string name="state_starting">Starting…</string>
+    <string name="state_start_failed">Failed to start</string>
+    <string name="state_connecting">Connecting</string>
+    <string name="state_connected_syncing">Connected · Syncing</string>
+    <string name="state_connected_wait_sync">Connected · Waiting for clock sync</string>
+    <string name="state_reconnecting">Reconnecting</string>
+
+    <string name="source_address_label">Source address</string>
+    <string name="source_address_hint">IP or IP:port (default 57421)</string>
+    <string name="start_receive">Start Receiving</string>
+    <string name="stop_receive">Stop Receiving</string>
+    <string name="invalid_address">Enter a valid source address (e.g. 192.168.1.10 or 192.168.1.10:57421)</string>
+    <string name="start_service_failed">Failed to start receiver service</string>
+
+    <string name="discovery_title">Auto Discovery</string>
+    <string name="discovery_idle">Enter the source IP and tap "Start Receiving"</string>
+    <string name="discovery_searching">Searching for a source on the LAN…</string>
+    <string name="discovery_running">Session running; auto discovery paused</string>
+    <string name="discovery_tap_hint">Tap a source below to fill the address</string>
+    <string name="source_item">%1$s\n%2$s</string>
+    <string name="default_source_name">Source device</string>
+
+    <string name="info_title">Session Info</string>
+    <string name="info_idle">Not receiving yet.\nTap a discovered source above, or enter the source IP and tap "Start Receiving".</string>
+    <string name="info_source">Source: %1$s</string>
+    <string name="info_local_ip">Local IP: %1$s</string>
+    <string name="info_delay">Session delay: %1$d ms</string>
+    <string name="info_codec">Codec: %1$s</string>
+    <string name="info_transport">Transport: %1$s</string>
+    <string name="info_buffer">Jitter buffer (frames): %1$d</string>
+    <string name="info_rtt">RTT: %1$d ms</string>
+    <string name="info_sync_error">Sync error: %1$d ms</string>
+    <string name="info_frames">Received / Played: %1$d / %2$d</string>
+    <string name="info_loss">Loss / Late / Underrun: %1$d / %2$d / %3$d</string>
+    <string name="info_suggested">Suggested delay: %1$d ms</string>
+    <string name="footer_hint">Both devices must be on the same Wi-Fi (VPN and AP isolation off); the source must be "Audio Sync" 1.1.x / 1.2.x (protocol v2). This app is receive-only.</string>
+
+    <string name="policy_auto">Auto</string>
+    <string name="policy_multicast">Multicast</string>
+    <string name="policy_unicast">Unicast</string>
+    <string name="transport_multicast_fmt">Multicast %1$s:%2$d (policy: %3$s)</string>
+    <string name="transport_unicast_fmt">Unicast (policy: %1$s)</string>
+
+    <string name="err_source_addr_invalid">Invalid source address: %1$s</string>
+    <string name="err_source_addr_unresolved">Cannot resolve source address: %1$s</string>
+    <string name="err_audio_port_bind">Failed to bind audio port</string>
+    <string name="err_missing_host">Missing source address</string>
+    <string name="err_foreground_failed">Failed to start foreground service: %1$s</string>
+    <string name="err_playback">Playback error: %1$s</string>
+    <string name="err_opus_retry">Opus decoder error, retrying</string>
+    <string name="err_opus_init">Failed to initialize Opus decoder</string>
+    <string name="err_player_retry">Audio player error, retrying</string>
+    <string name="err_player_start">Failed to start audio player</string>
+    <string name="err_discovery_bind">Failed to bind discovery port %1$d; enter the source address manually</string>
+
+    <string name="notification_title">Audio Sync L · Receiver</string>
+    <string name="notification_channel_name">Audio Sync L Receiver Service</string>
+    <string name="notification_channel_desc">Keeps the LAN audio sync receiver session running in the background</string>
+</resources>

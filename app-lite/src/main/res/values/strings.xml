@@ -3,7 +3,19 @@
     <string name="app_name">音频同步 L</string>
     <string name="subtitle">低配置接收端 · 支持 Android 5.1 及以上</string>
 
+    <string name="language_button">语言：%1$s</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_chinese">中文</string>
+    <string name="lang_english">English</string>
+
     <string name="state_idle">未启动</string>
+    <string name="state_starting">正在启动…</string>
+    <string name="state_start_failed">启动失败</string>
+    <string name="state_connecting">连接中</string>
+    <string name="state_connected_syncing">已连接 · 同步中</string>
+    <string name="state_connected_wait_sync">已连接 · 等待时钟同步</string>
+    <string name="state_reconnecting">重连中</string>
+
     <string name="source_address_label">发送端地址</string>
     <string name="source_address_hint">IP 或 IP:端口（默认 57421）</string>
     <string name="start_receive">开始接收</string>
@@ -17,10 +29,42 @@
     <string name="discovery_running">会话运行中，已暂停自动发现</string>
     <string name="discovery_tap_hint">点击下方发送端填入地址</string>
     <string name="source_item">%1$s\n%2$s</string>
+    <string name="default_source_name">源设备</string>
 
     <string name="info_title">会话信息</string>
     <string name="info_idle">尚未开始接收。\n请选择上方发现的发送端，或手动输入发送端 IP 后点击「开始接收」。</string>
-    <string name="footer_hint">发送端与接收端需连接同一 Wi-Fi（关闭 VPN 与 AP 隔离），发送端请使用「音频同步 1.1.x」（协议 v2）。本应用仅作接收端，不支持采集发送。</string>
+    <string name="info_source">源端：%1$s</string>
+    <string name="info_local_ip">本机 IP：%1$s</string>
+    <string name="info_delay">会话延迟：%1$d ms</string>
+    <string name="info_codec">编码格式：%1$s</string>
+    <string name="info_transport">传输方式：%1$s</string>
+    <string name="info_buffer">抖动缓冲：%1$d 帧</string>
+    <string name="info_rtt">RTT：%1$d ms</string>
+    <string name="info_sync_error">同步误差：%1$d ms</string>
+    <string name="info_frames">收帧 / 播帧：%1$d / %2$d</string>
+    <string name="info_loss">丢帧 / 迟到 / 欠载：%1$d / %2$d / %3$d</string>
+    <string name="info_suggested">建议延迟：%1$d ms</string>
+    <string name="footer_hint">发送端与接收端需连接同一 Wi-Fi（关闭 VPN 与 AP 隔离），发送端请使用「音频同步 1.1.x / 1.2.x」（协议 v2）。本应用仅作接收端，不支持采集发送。</string>
+
+    <string name="policy_auto">自动</string>
+    <string name="policy_multicast">组播</string>
+    <string name="policy_unicast">单播</string>
+    <string name="transport_multicast_fmt">组播 %1$s:%2$d（策略：%3$s）</string>
+    <string name="transport_unicast_fmt">单播（策略：%1$s）</string>
+
+    <string name="err_source_addr_invalid">源地址无效：%1$s</string>
+    <string name="err_source_addr_unresolved">无法解析源地址：%1$s</string>
+    <string name="err_audio_port_bind">音频端口绑定失败</string>
+    <string name="err_missing_host">缺少源地址</string>
+    <string name="err_foreground_failed">前台服务启动失败：%1$s</string>
+    <string name="err_playback">播放异常：%1$s</string>
+    <string name="err_opus_retry">Opus 解码器异常，重试中</string>
+    <string name="err_opus_init">Opus 解码器初始化失败</string>
+    <string name="err_player_retry">音频播放器异常，重试中</string>
+    <string name="err_player_start">音频播放器启动失败</string>
+    <string name="err_discovery_bind">发现端口 %1$d 绑定失败，可手动输入源地址连接</string>
 
     <string name="notification_title">音频同步 L · 接收端</string>
+    <string name="notification_channel_name">音频同步 L 接收服务</string>
+    <string name="notification_channel_desc">保持局域网音频同步接收会话在后台运行</string>
 </resources>

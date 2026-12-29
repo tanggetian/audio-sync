@@ -1,6 +1,7 @@
 package com.audiostream.minisync
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
+import com.audiostream.minisync.core.AppLanguage
 import com.audiostream.minisync.core.AppLog
 import com.audiostream.minisync.takeover.LocalAudioMute
 import com.audiostream.minisync.ui.SyncScreen
@@ -69,6 +71,11 @@ class MainActivity : ComponentActivity() {
         viewModel.startSource(result.resultCode, data)
     }
 
+    /** 语言选择在 base context 生效：重建 Activity 后界面资源按当前语言加载。 */
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     /** 生命周期入口：恢复 pending 标记、安装日志后端、执行静音兜底与权限刷新，并设置 Compose 界面。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +119,10 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenBatterySettings = { openBatterySettings() },
                         onOpenAppSettings = { openAppSettings() },
+                        onSelectLanguage = { lang ->
+                            viewModel.selectLanguage(lang)
+                            recreate()
+                        },
                     )
                 }
             }
