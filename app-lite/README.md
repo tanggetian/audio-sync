@@ -1,4 +1,6 @@
-# 音频同步 L（Audio Sync L）
+# Audio Sync L
+
+**English** | [简体中文](README.zh-CN.md)
 
 [![Version](https://img.shields.io/badge/version-1.2.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Android-5.1%2B-3DDC84?logo=android&logoColor=white)
@@ -6,142 +8,142 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](../LICENSE)
 
-局域网 Wi‑Fi 音频同步的**轻量接收端**：专为 Android 5.1 及以上的低配置旧手机设计，只负责接收并同步播放发送端的声音。
+The **lightweight receiver** of LAN Wi-Fi audio sync: designed for low-end older phones running Android 5.1 and above; it only receives and plays audio from the source in sync.
 
-> 需要搭配「音频同步」1.1.x / 1.2.x 发送端使用；本应用只做接收，不能采集本机声音作为发送端。
-> 本应用与主端在同一仓库内实现（`:app-lite` 模块），与主端共用同一份协议与同步核心（`:core` 模块）。
+> Requires "Audio Sync" 1.1.x / 1.2.x as the source; this app is receive-only and cannot capture local audio as a source.
+> This app lives in the same repository (`:app-lite` module) and shares the same protocol and sync core (`:core` module) with the main app.
 
-## 目录
+## Contents
 
-- [功能特性](#功能特性)
-- [下载与安装](#下载与安装)
-- [使用说明](#使用说明)
-- [网络要求与建议](#网络要求与建议)
-- [权限说明](#权限说明)
-- [界面指标说明](#界面指标说明)
-- [常见问题](#常见问题)
-- [已知限制](#已知限制)
-- [工作原理](#工作原理)
-- [文档与更新日志](#文档与更新日志)
-- [致谢与许可](#致谢与许可)
+- [Features](#features)
+- [Download and installation](#download-and-installation)
+- [Usage](#usage)
+- [Network requirements and tips](#network-requirements-and-tips)
+- [Permissions](#permissions)
+- [UI metrics](#ui-metrics)
+- [FAQ](#faq)
+- [Known limitations](#known-limitations)
+- [How it works](#how-it-works)
+- [Docs and changelog](#docs-and-changelog)
+- [Credits and license](#credits-and-license)
 
-## 功能特性
+## Features
 
-- **仅接收、超轻量**：纯 Android 原生界面与 Kotlin 实现，不引入 Compose / AndroidX，正式包约 122 KB。
-- **中文 / English 界面**：应用顶部的语言按钮可在跟随系统 / 中文 / English 间循环切换，立即生效。
-- **支持 Android 5.1 及以上**：最低 API 22，最高适配 Android 14（API 34），面向低配置旧手机，内存与 CPU 占用低。
-- **兼容「音频同步」1.1.x / 1.2.x（协议 v2）发送端**：
-  - 自动发现（UDP 57430 广播）或手动输入 `IP` / `IP:端口`（默认 57421）；
-  - 自动跟随发送端当前生效的单播 / 组播传输；
-  - 支持无损 PCM（48kHz/16bit，5ms 帧）、Opus（20ms 帧）与 ADPCM 兜底（384kbps，20ms 帧）解码播放；
-  - 时钟同步、抖动缓冲、丢包隐蔽、播放漂移校正与会话级自适应延迟上报（150–3000ms）；
-  - 自动测量并补偿系统音频输出延迟（含 Android 5.1 旧机高延迟音频通路），让旧机与其他接收端保持同步。
-- **后台接收**：前台服务 + 通知栏「停止」按钮；持有唤醒 / Wi‑Fi / 组播锁，熄屏或退出界面后继续接收。
-- **纯局域网、无账号**：无需 root，不申请存储、定位、蓝牙、录音权限，无云端上传。
+- **Receiver-only, ultra-light**: pure native Android UI and Kotlin, no Compose / AndroidX; release APK ~122 KB.
+- **Chinese / English UI**: the language button at the top cycles Follow system / 中文 / English, effective immediately.
+- **Android 5.1 and above**: minimum API 22, tested up to Android 14 (API 34); low memory and CPU usage for low-end older phones.
+- **Compatible with "Audio Sync" 1.1.x / 1.2.x (protocol v2) sources**:
+  - Auto discovery (UDP 57430 broadcast) or manual `IP` / `IP:port` (default 57421);
+  - Follows the source's current unicast / multicast transport automatically;
+  - Decodes lossless PCM (48kHz/16bit, 5 ms frames), Opus (20 ms frames) and ADPCM fallback (384 kbps, 20 ms frames);
+  - Clock sync, jitter buffer, packet-loss concealment, playback drift correction and session-level adaptive delay reporting (150–3000 ms);
+  - Measures and compensates system audio output latency (including high-latency paths on older Android 5.1 devices) so old phones stay in sync with other receivers.
+- **Background receiving**: foreground service + notification "Stop" action; holds wake / Wi-Fi / multicast locks; keeps receiving with the screen off or after leaving the UI.
+- **LAN only, no account**: no root; no storage, location, Bluetooth or microphone permissions; no cloud upload.
 
-## 下载与安装
+## Download and installation
 
-- **下载**：安装包见 [Releases](../../releases)（当前版本 `audio-sync-L-v1.2.0.apk`，正式签名，约 122 KB；文件名与大小以 Release 页面为准）。
-- **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
+- **Download**: APK on [Releases](../../releases) (current `audio-sync-L-v1.2.0.apk`, release-signed, ~122 KB; file name and size subject to the Release page).
+- **Install**: send the APK to the phone, allow "Install unknown apps" and install; or run on a computer:
 
 ```bash
 adb install -r audio-sync-L-v1.2.0.apk
 ```
 
-- **系统要求**：Android 5.1 及以上（API 22+）。
-- **版本兼容**：发送端需为「音频同步」1.1.x 或 1.2.x（协议 v2）；1.0 及更早版本的协议不兼容，无法连接。
-- **与「音频同步」的区别**：本应用只有接收端角色，界面与依赖更精简，专为旧机/低配置设备；包名不同（`com.audiostream.syncl`），可与「音频同步」同机共存。
-- **覆盖安装**：本应用从 0.1.x / 1.0 升级到 1.2.0 时包名与签名不变，可直接覆盖升级；如曾安装 debug 测试包，因签名不同需先卸载再安装正式包。
-- 从源码构建见 [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)。
+- **Requirements**: Android 5.1 or later (API 22+).
+- **Version compatibility**: the source must be "Audio Sync" 1.1.x or 1.2.x (protocol v2); 1.0 and earlier are incompatible and cannot connect.
+- **Differences from "Audio Sync"**: receiver-only role, leaner UI and dependencies, designed for old/low-end devices; different package name (`com.audiostream.syncl`), can coexist with "Audio Sync" on the same phone.
+- **Upgrade**: package name and signature are unchanged from 0.1.x / 1.0 to 1.2.0, so direct upgrade works; if a debug build was installed, its signature differs — uninstall it before installing the release.
+- To build from source, see [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md).
 
-## 使用说明
+## Usage
 
-1. 确认发送端手机与本机连接**同一 Wi‑Fi / 热点**，并关闭手机 VPN。
-2. 在发送端「音频同步 1.1.x」选择「发送端」角色并开始会话，记下界面显示的「本机 IP」（默认端口 57421），或直接使用本应用的自动发现。
-3. 打开「音频同步 L」：
-   - **自动发现**：等待「自动发现」列表出现发送端，点击它自动填入地址；
-   - **手动连接**：在「发送端地址」输入发送端 IP（如 `192.168.1.10`）或 `IP:端口`（默认 57421，可省略端口）。
-4. 点击「开始接收」。状态变为「已连接 · 同步中」后开始播放；音质、传输方式由发送端统一决定，本应用会显示实际生效的编码、码率与传输方式。
-5. 需要停止时点击「停止接收」，或点击通知栏中的「停止」。直接退出界面不会中断接收（由前台服务保持），可从通知栏返回或停止。
-6. 界面语言可用应用顶部的语言按钮切换（跟随系统 / 中文 / English），切换后立即生效。
+1. Make sure the source phone and this phone are on the **same Wi-Fi / hotspot**, with VPN off.
+2. On the source, run "Audio Sync 1.1.x / 1.2.x" as "Source" and start a session; note the "Local IP" shown (default port 57421), or simply use auto discovery in this app.
+3. Open "Audio Sync L":
+   - **Auto discovery**: wait for the source to appear in the "Auto Discovery" list and tap it to fill the address;
+   - **Manual connection**: enter the source IP in "Source address" (e.g. `192.168.1.10`) or `IP:port` (default 57421; the port may be omitted).
+4. Tap "Start Receiving". Playback starts when the status becomes "Connected · Syncing"; quality and transport are decided by the source, and this app shows the actual codec, bitrate and transport.
+5. To stop, tap "Stop Receiving" or the "Stop" action in the notification. Leaving the UI does not stop receiving (kept by the foreground service); reopen from the notification or stop it there.
+6. Switch the UI language with the language button at the top of the app (Follow system / 中文 / English); takes effect immediately.
 
-**选择建议**：
+**Tips**:
 
-- 低配置旧机建议在发送端选择「标准 256kbps」或「省流 128kbps」；无损档约 1.54Mbps，旧机可能卡顿。
-- 若接收机熄屏后声音断续，请在发送端选择「单播」传输（组播在部分机型锁屏后会停收，发送端需约 2–3 秒探测后才自动回退单播）。
-- 本应用只负责接收，不能采集本机声音；要让本机作为发送端，请使用「音频同步」。
+- On low-end older phones, choose "Standard 256kbps" or "Data Saver 128kbps" on the source; Lossless is ~1.54 Mbps and may stutter on old phones.
+- If audio stutters when the receiver screen turns off, choose "Unicast" on the source (some phones stop receiving multicast when locked; the source falls back to unicast after about 2–3 s).
+- This app is receive-only and cannot capture local audio; use "Audio Sync" to act as a source.
 
-## 网络要求与建议
+## Network requirements and tips
 
-- 所有设备连接同一 Wi‑Fi / 热点，关闭手机上的 VPN。
-- 路由器需关闭 **AP 隔离**（客户端隔离），否则设备无法互连、自动发现也会失效。
-- 使用端口：音频/控制 UDP 57421（单播与组播共用），自动发现 UDP 57430；防火墙/企业网络需放行。
-- **带宽**：无损档约 1.54Mbps；高 384kbps、标准 256kbps、省流 128kbps。组播时发送端只发一份流量，实际转发取决于路由器/AP。
-- **组播条件**：组地址由发送端会话随机派生（`239.255.x.y`，端口 57421），需要路由器/AP 支持局域网组播（IGMP）。不支持时发送端自动模式会自动回退单播，本应用自动跟随，无需任何设置。
-- **熄屏与组播**：部分手机熄屏/锁屏后会暂停接收组播；追求熄屏不断流时请在发送端选「单播」。
-- 建议使用 5GHz Wi‑Fi，尤其是无损档或连接设备较多时。
-- 局域网明文传输、无加密与鉴权，请在可信网络中使用。
+- All devices on the same Wi-Fi / hotspot; VPN off.
+- Disable **AP isolation** on the router, otherwise devices cannot reach each other and auto discovery fails.
+- Ports: audio/control UDP 57421 (shared by unicast and multicast), auto discovery UDP 57430; allow in firewalls/enterprise networks.
+- **Bandwidth**: Lossless ~1.54 Mbps; High 384 kbps, Standard 256 kbps, Data Saver 128 kbps. With multicast the source sends one stream; forwarding depends on the router/AP.
+- **Multicast requirements**: the group address is derived randomly by the source session (`239.255.x.y`, port 57421) and requires router/AP support for LAN multicast (IGMP). If unsupported, the source's Auto mode falls back to unicast and this app follows automatically with no settings needed.
+- **Screen off and multicast**: on some phones multicast reception pauses when the screen turns off/locks; choose "Unicast" on the source for uninterrupted screen-off playback.
+- 5 GHz Wi-Fi is recommended, especially for Lossless or many receivers.
+- Traffic is plaintext on the LAN with no encryption or authentication; use on a trusted network.
 
-## 权限说明
+## Permissions
 
-| 权限 | 用途 |
+| Permission | Purpose |
 |---|---|
-| 网络与 Wi‑Fi（INTERNET、ACCESS_NETWORK_STATE、ACCESS_WIFI_STATE、CHANGE_WIFI_MULTICAST_STATE） | 局域网 UDP 单播/组播、自动发现、Wi‑Fi 组播锁 |
-| 唤醒锁（WAKE_LOCK） | 熄屏后保持接收与播放 |
-| 前台服务（FOREGROUND_SERVICE、FOREGROUND_SERVICE_MEDIA_PLAYBACK） | 保持会话在后台运行并显示常驻通知 |
-| 通知（POST_NOTIFICATIONS，Android 13+） | 显示前台服务通知与停止按钮；拒绝也能继续接收，只是通知栏不显示 |
+| Network and Wi-Fi (INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE) | LAN UDP unicast/multicast, auto discovery, Wi-Fi multicast lock |
+| Wake lock (WAKE_LOCK) | Keep receiving and playing with the screen off |
+| Foreground service (FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK) | Keep the session running in background with an ongoing notification |
+| Notifications (POST_NOTIFICATIONS, Android 13+) | Show the foreground notification and Stop action; receiving still works if denied, only the notification stays hidden |
 
-不申请录音、存储、定位、蓝牙权限；无账号与云端上传。
+No microphone, storage, location or Bluetooth permissions; no account or cloud upload.
 
-## 界面指标说明
+## UI metrics
 
-- **状态**：未启动 / 正在启动… / 连接中 / 已连接 · 等待时钟同步 / 已连接 · 同步中 / 重连中 / 启动失败。
-- **自动发现**：界面在前台且未接收时自动搜索局域网发送端；点击列表项填入地址。
-- **发送端地址**：支持 `IP` 或 `IP:端口`，默认端口 57421；会自动记住上次输入。
-- **会话延迟**：发送端统一下发的同步延迟 D（ms）。本应用按 D 安排播放；出现迟到/欠载/成批丢包时发送端会自动抬升 D，网络稳定后逐步回落（150–3000ms）。旧机（如 Android 5.1）会自动测量音频输出延迟并计入建议延迟，因此旧机参与时 D 可能略高于纯新机环境，这是为了让旧机不慢于其他接收端。
-- **编码格式**：当前实际解码格式、协商码率与帧长，例如 `Opus · 256 kbps · 20 ms`、`PCM · 1536 kbps · 5 ms`、`ADPCM · 384 kbps · 20 ms`。
-- **传输方式**：当前实际生效的传输方式（单播/组播）与发送端策略（自动/组播/单播）；组播生效时显示组地址与端口。
-- **抖动缓冲**：当前缓冲中待播放的音频帧数。
-- **RTT**：到发送端的往返时延（ms）。
-- **同步误差**：播放提交调度的平均绝对误差（ms）。
-- **收帧 / 播帧**：本会话收到的音频帧数 / 已提交播放的音频帧数。
-- **丢帧 / 迟到 / 欠载**：协议层统计的丢帧、迟到/溢出丢弃帧数，以及播放欠载次数。
-- **建议延迟**：本应用最近一次上报给发送端的建议延迟（ms）。
+- **Status**: Not started / Starting… / Connecting / Connected · Waiting for clock sync / Connected · Syncing / Reconnecting / Failed to start.
+- **Auto Discovery**: searches for LAN sources while the UI is in the foreground and not receiving; tap an item to fill the address.
+- **Source address**: supports `IP` or `IP:port`, default port 57421; remembers the last input.
+- **Session delay**: the unified sync delay D (ms) sent by the source. Playback is scheduled at D; on late frames / underruns / batch loss the source raises D and lowers it gradually after the network stabilizes (150–3000 ms). Old phones (e.g. Android 5.1) measure and report audio output latency in their suggested delay, so D may be slightly higher when older phones participate — this keeps them from lagging behind other receivers.
+- **Codec**: actual decoding format, negotiated bitrate and frame duration, e.g. `Opus · 256 kbps · 20 ms`, `PCM · 1536 kbps · 5 ms`, `ADPCM · 384 kbps · 20 ms`.
+- **Transport**: currently active transport (unicast/multicast) and the source policy (Auto/Multicast/Unicast); when multicast is active the group address and port are shown.
+- **Jitter buffer (frames)**: audio frames currently buffered for playback.
+- **RTT**: round-trip delay to the source (ms).
+- **Sync error**: average absolute playback scheduling error (ms).
+- **Received / Played**: frames received in this session / frames submitted for playback.
+- **Loss / Late / Underrun**: protocol-level lost frames, late/overflow-dropped frames, and playback underrun count.
+- **Suggested delay**: the latest delay suggestion (ms) reported by this app to the source.
 
-## 常见问题
+## FAQ
 
-- **自动发现不到发送端**：确认在同一 Wi‑Fi、关闭 VPN 与 AP 隔离；部分路由器会拦截 UDP 广播，可直接手动输入发送端 IP。
-- **一直显示「连接中」**：检查 IP / 端口是否正确、发送端是否已开始会话、防火墙是否放行 UDP 57421；源设备更换 IP 后请重新选择或输入。
-- **已连接但没有声音**：先检查本机媒体音量与发送端是否正在播放声音；查看界面「编码格式」与错误提示（例如 `Opus 解码器初始化失败`）。
-- **声音卡顿、断续或有杂音**：旧机建议在发送端选择「标准」或「省流」；靠近路由器或改用 5GHz；发送端选择「单播」更稳定；减少同时连接的设备。
-- **旧机比其他接收端慢 / 延迟高**：请使用 v0.1.1 及以上版本；旧机会自动测量并补偿音频输出延迟，发送端会自动把会话延迟 D 调到适合旧机的水平，其他接收端会随之同步调整。
-- **锁屏/熄屏后停播**：发送端选择「单播」；并在系统设置中允许本应用后台运行（部分旧机有省电限制）。
-- **安装提示签名冲突**：之前装过 debug 测试包或不同签名版本，请先卸载旧版本再安装正式包。
-- **能否当发送端使用**：不能。本应用只做接收；发送端请使用「音频同步」1.1.x / 1.2.x。
+- **Auto discovery cannot find the source**: confirm same Wi-Fi, VPN and AP isolation off; some routers block UDP broadcast — enter the source IP manually.
+- **Stuck on "Connecting"**: check IP / port, that the source session has started, and that firewall allows UDP 57421; if the source IP changed, select or enter it again.
+- **Connected but no sound**: check local media volume and that the source is playing audio; check the codec line and any error message (e.g. `Failed to initialize Opus decoder`).
+- **Stutter, dropouts or crackle**: on old phones choose "Standard" or "Data Saver" on the source; move closer to the router or use 5 GHz; "Unicast" on the source is more stable; connect fewer devices.
+- **Old phone is slower / higher latency than other receivers**: use v0.1.1 or later; old phones measure and compensate audio output latency, and the source raises session delay D so they stay aligned with other receivers.
+- **Playback stops when the screen locks**: choose "Unicast" on the source; also allow background running for this app in system settings (some old phones have battery restrictions).
+- **Signature conflict on install**: a debug build or a build with a different signature was installed before — uninstall the old app first, then install the release.
+- **Can it be used as a source?**: no. This app is receiver-only; use "Audio Sync" 1.1.x / 1.2.x as the source.
 
-## 已知限制
+## Known limitations
 
-- **仅接收端**：不支持系统内录、本机发声接管、音量接管或发送端角色。
-- **旧系统音频通路**：Android 5.1 没有低延迟音频通道，实际延迟与听感取决于机型音频硬件与系统实现；极低配置机型在无损档可能卡顿。
-- **Opus 系统解码依赖**：Opus 由系统 MediaCodec 解码（Android 5.0+ CDD 要求具备 Opus 解码器）。极少数被裁剪的系统若缺少该解码器，会提示「Opus 解码器初始化失败」并且无声；此时无法在接收端强制切换编码，请更换设备或反馈机型。
-- **组播与自动发现**：依赖路由器/AP 的组播与广播转发；异常时请手动输入 IP，发送端选「单播」。
-- **真机验证**：已针对 Android 5.1 旧机输出延迟增加实测与补偿（单元测试与模拟器验证通过）；不同旧机型的音频硬件与 ROM 输出延迟差异较大，与其他接收端是否完全对齐仍建议在真机上复验。
+- **Receiver-only**: no system audio capture, local playback takeover, volume takeover or source role.
+- **Old-system audio path**: Android 5.1 has no low-latency audio path; actual latency and sound depend on the device audio hardware and system implementation; very low-end devices may stutter with Lossless.
+- **Opus system decoder dependency**: Opus is decoded by the system MediaCodec (Android 5.0+ CDD requires an Opus decoder). Rare stripped-down systems without it show "Failed to initialize Opus decoder" and stay silent; the codec cannot be forced on the receiver — change device or report the model.
+- **Multicast and auto discovery**: depend on router/AP multicast and broadcast forwarding; on failure enter the IP manually and choose "Unicast" on the source.
+- **Device verification**: output-latency measurement and compensation were added for old Android 5.1 phones (verified by unit tests and emulator); audio hardware and ROM latency vary across models, and full alignment with other receivers should still be re-verified on real devices.
 
-## 工作原理
+## How it works
 
-本应用是「音频同步」协议 v2 的纯接收实现：前台界面或后台服务通过 UDP 57430 监听发送端 BEACON（或使用手动输入的 IP），在 UDP 57421 上完成 `HELLO / HELLO_ACK` 握手与 `PING / PONG` 时钟同步；收到音频帧后进入抖动缓冲，按采集时间戳与统一延迟 D 提前解码（PCM 直通 / Opus / ADPCM），由 AudioTrack 输出，并在丢包时用上一帧衰减过渡；每秒向发送端上报 `STATS`，参与发送端的自适应延迟决策；组播模式下响应 `MCAST_PROBE` 并在发送端下发 `SET_TRANSPORT` 时自动加入/离开组播组。
+This app is a receive-only implementation of Audio Sync protocol v2: the foreground UI or background service listens for source BEACON on UDP 57430 (or uses a manually entered IP), completes `HELLO / HELLO_ACK` and `PING / PONG` clock sync on UDP 57421, buffers received audio in a jitter buffer, decodes ahead of time based on capture timestamps and unified delay D (PCM passthrough / Opus / ADPCM), outputs via AudioTrack, and conceals loss by fading the previous frame; it reports `STATS` to the source every second for its adaptive delay decisions; in multicast mode it responds to `MCAST_PROBE` and joins/leaves the multicast group on `SET_TRANSPORT` from the source.
 
-协议与算法实现与主端共用同一份源码（`:core` 模块），更详细的协议字段、线程模型与 Android 5.1 适配见 [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)。
+The protocol and algorithms share the same source with the main app (`:core` module); see [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for protocol fields, threading model and Android 5.1 adaptation.
 
-## 文档与更新日志
+## Docs and changelog
 
-- 更新日志：[CHANGELOG.md](../CHANGELOG.md)（本应用版本记录见其中「音频同步 L」小节）
-- 架构与协议：[docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)
-- 开发构建：[docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)
-- 发布流程：[docs/RELEASE.md](../docs/RELEASE.md)
-- 主端说明：[README.md](../README.md)
+- Changelog: [CHANGELOG.md](../CHANGELOG.md) (this app's entries are under "音频同步 L")
+- Architecture and protocol: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md)
+- Development and build: [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)
+- Release process: [docs/RELEASE.md](../docs/RELEASE.md)
+- Main app docs: [README.md](../README.md) / [README.zh-CN.md](../README.zh-CN.md)
 
-## 致谢与许可
+## Credits and license
 
-- 协议与接收端同步/缓冲/解码算法来自本仓库的共享核心模块（`com.audiostream.minisync.core`），针对 Android 5.1 低配置设备补齐旧系统适配后作为仅接收的轻量客户端发布。
-- 本仓库采用 GPLNC-1.0 许可（GPL-3.0-only 附加「拒用 Claude 条款」），英文正本见 [LICENSE](../LICENSE)、中文译本见 [LICENSE.zh-CN](../LICENSE.zh-CN)；分发与修改请遵守该许可条款。
+- Protocol and receiver sync/buffer/decode algorithms come from this repository's shared core module (`com.audiostream.minisync.core`), with Android 5.1 compatibility added for low-end devices and released as a receive-only lightweight client.
+- This repository is licensed under GPLNC-1.0 (GPL-3.0-only plus the No-Claude Clause); English text in [LICENSE](../LICENSE), Chinese translation in [LICENSE.zh-CN](../LICENSE.zh-CN); distribution and modification must follow that license.

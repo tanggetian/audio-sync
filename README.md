@@ -1,4 +1,6 @@
-# 音频同步（Audio Sync）
+# Audio Sync
+
+**English** | [简体中文](README.zh-CN.md)
 
 [![Version](https://img.shields.io/badge/version-1.2.0-blue)](../../releases/latest)
 ![Platform](https://img.shields.io/badge/Android-5.1%2B-3DDC84?logo=android&logoColor=white)
@@ -7,220 +9,222 @@
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 [![License: GPLNC-1.0](https://img.shields.io/badge/license-GPLNC--1.0-blue.svg)](LICENSE)
 
-局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
+LAN Wi-Fi audio sync for Android: one phone acts as the source and streams the audio it is playing to multiple receiver phones so all devices play together.
 
-> LAN Wi‑Fi audio sync for Android — one source phone and multiple receivers play in sync with low latency.
+> 局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
 
-另有 **Windows 桌面端**：[Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop)（Rust，Windows 10/11 x64，发送端 + 接收端，与 Android 端同一套协议 v2，可与手机互连）。
+There is also a **Windows desktop app**: [Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64, source + receiver, same protocol v2, interoperable with Android).
 
 <p align="center">
-  <img src="docs/images/source.png" width="320" alt="发送端界面" />
+  <img src="docs/images/source.png" width="320" alt="Source screen" />
   &nbsp;&nbsp;&nbsp;
-  <img src="docs/images/receiver.png" width="320" alt="接收端界面" />
+  <img src="docs/images/receiver.png" width="320" alt="Receiver screen" />
 </p>
-<p align="center"><sub>发送端（左）与接收端（右）界面</sub></p>
+<p align="center"><sub>Source (left) and receiver (right) UI</sub></p>
 
-## 两个应用
+## Two apps
 
-本仓库包含两个独立 App，共用同一份协议与同步核心（`:core` 模块）：
+This repository contains two standalone apps that share the same protocol and sync core (the `:core` module):
 
-| 应用 | 模块 | 包名 | 系统要求 | 体积 | 说明 |
+| App | Module | Package | Requirements | Size | Notes |
 |---|---|---|---|---|---|
-| **音频同步** | `:app` | `com.audiostream.minisync` | Android 10+（API 29） | 约 1.83 MB | 全功能：发送端（本机采集并接管发声）+ 接收端，Jetpack Compose 界面 |
-| **音频同步 L** | `:app-lite` | `com.audiostream.syncl` | Android 5.1+（API 22） | 约 122 KB | 仅接收端的轻量版：纯原生界面、不依赖 AndroidX / Compose，面向低配置旧手机 |
+| **Audio Sync** | `:app` | `com.audiostream.minisync` | Android 10+ (API 29) | ~1.83 MB | Full-featured: source (captures device audio and takes over playback) + receiver, Jetpack Compose UI |
+| **Audio Sync L** | `:app-lite` | `com.audiostream.syncl` | Android 5.1+ (API 22) | ~122 KB | Receiver-only lightweight app: native UI, no AndroidX / Compose, for low-end and older phones |
 
-- 旧手机（Android 5.1～9）请使用[音频同步 L](app-lite/README.md)：它与主端共用同一份协议实现，包名不同，可与主端同机共存。
-- 新手机直接用「音频同步」，它同时具备发送端与接收端角色。
-- 两个 App 的音频协议完全一致（协议 v2），可互相连接。
-- **Windows 桌面端**在独立仓库 [tanggetian/audio-sync-desktop](https://github.com/tanggetian/audio-sync-desktop)，同样支持发送端与接收端，可与 Android 端互相连接。
+- For old phones (Android 5.1–9), use [Audio Sync L](app-lite/README.md): it shares the same protocol implementation, has a different package name, and can coexist with the main app on the same phone.
+- Newer phones can use "Audio Sync" directly; it has both source and receiver roles.
+- Both apps use the exact same audio protocol (protocol v2) and can connect to each other.
+- The **Windows desktop app** lives in a separate repository, [tanggetian/audio-sync-desktop](https://github.com/tanggetian/audio-sync-desktop); it also supports source and receiver and can connect to Android devices.
 
-## 目录
+## Contents
 
-- [两个应用](#两个应用)
-- [功能特性](#功能特性)
-- [下载与安装](#下载与安装)
-- [使用说明](#使用说明)
-- [网络要求与建议](#网络要求与建议)
-- [权限说明](#权限说明)
-- [界面指标说明](#界面指标说明)
-- [常见问题](#常见问题)
-- [已知限制](#已知限制)
-- [工作原理](#工作原理)
-- [文档与更新日志](#文档与更新日志)
-- [参与与反馈](#参与与反馈)
-- [致谢与许可](#致谢与许可)
+- [Two apps](#two-apps)
+- [Features](#features)
+- [Download and installation](#download-and-installation)
+- [Usage](#usage)
+- [Network requirements and tips](#network-requirements-and-tips)
+- [Permissions](#permissions)
+- [UI metrics](#ui-metrics)
+- [FAQ](#faq)
+- [Known limitations](#known-limitations)
+- [How it works](#how-it-works)
+- [Docs and changelog](#docs-and-changelog)
+- [Contributing and feedback](#contributing-and-feedback)
+- [Credits and license](#credits-and-license)
 
-## 功能特性
+## Features
 
-- **1 个发送端 + 多个接收端**：接收端数量不设上限，由用户按网络与设备性能决定（连接设备较多时可能卡顿）。
-- **本机发声接管**：发送端采集本机正在播放的声音，并静音本机媒体流、改用闹钟通道延迟播放，让发送端与所有接收端同步出声；调节音量不会退出接管。
-- **中文 / English 界面**：主端与轻量端均支持中文与 English，可在应用内自由切换（跟随系统 / 中文 / English），立即生效。
-- **自动发现与手动连接**：接收端支持 UDP 广播自动发现发送端，也可手动输入 `IP` 或 `IP:端口`（默认 57421）。
-- **4 档音质**：
-  - **无损**：PCM 48kHz/16bit 原始数据直通，约 1.54Mbps（每 5ms 一个音频包）；
-  - **高**：Opus 384kbps；
-  - **标准**：Opus 256kbps（默认）；
-  - **省流**：Opus 128kbps。
-  - 所选 Opus 码率不可用时自动降级（384k → 256k → 96k → ADPCM 384k；省流 128k 不可用时为 128k → 96k → ADPCM 384k），实际编码以界面显示为准。
-- **组播 / 单播传输**：默认「自动」，优先使用局域网组播（发送端只发一份，所有接收端共享，更省带宽与空口）；路由器/AP 不支持、接收端收不到组播或持续明显丢包时自动回退单播并在本会话保持稳定；也可手动选择「组播」（直接走组播，异常时同样自动回退单播）或「单播」（固定单播）。**注意：部分手机熄屏/锁屏后会暂停接收组播；若追求熄屏不断流，请选择「单播」。**
-- **自适应延迟**：默认 160ms，范围 150–3000ms；弱网或多设备时自动抬高，网络恢复后较快回落（先连续稳定 9 秒降 20ms，之后每 3 秒降 20ms）。
-- **丢包隐蔽**：短时丢包时用上一帧逐级衰减复制过渡（×1/4、×1/16、静音，最多 8 帧），减少爆音（PCM 按 5ms 帧，Opus/ADPCM 按 20ms 帧）。
-- **纯局域网、无账号**：不需要 root，不申请定位/蓝牙/存储权限，无云端上传。
+- **1 source + multiple receivers**: no hard limit on receiver count; the practical limit depends on your network and device performance (may stutter with many receivers).
+- **Local playback takeover**: the source captures audio playing on the device, mutes local media, and replays it through the alarm stream with the same delay so the source and all receivers play in sync; changing volume does not exit takeover.
+- **Chinese / English UI**: both the main app and the lite app support Chinese and English with in-app switching (Follow system / 中文 / English); takes effect immediately.
+- **Auto discovery and manual connection**: receivers discover the source via UDP broadcast, or you can enter `IP` or `IP:port` manually (default 57421).
+- **4 quality tiers**:
+  - **Lossless**: raw PCM 48kHz/16bit passthrough, ~1.54 Mbps (one audio packet every 5 ms);
+  - **High**: Opus 384 kbps;
+  - **Standard**: Opus 256 kbps (default);
+  - **Data Saver**: Opus 128 kbps.
+  - If the selected Opus bitrate is unavailable, it falls back automatically (384k → 256k → 96k → ADPCM 384k; Data Saver 128k → 128k → 96k → ADPCM 384k). The actual codec is shown in the UI.
+- **Multicast / unicast transport**: default "Auto" prefers LAN multicast (the source sends one copy shared by all receivers, saving bandwidth and airtime); if the router/AP does not support multicast, a receiver receives nothing, or sustained noticeable loss occurs, it automatically falls back to unicast and stays there for the session. You can also manually select "Multicast" (direct multicast, also falls back on errors) or "Unicast" (fixed unicast). **Note: on some phones multicast reception pauses when the screen turns off or locks; choose "Unicast" if you need uninterrupted playback with the screen off.**
+- **Adaptive delay**: default 160 ms, range 150–3000 ms; raises automatically on weak networks or with many receivers, and falls back quickly after recovery (first drop 20 ms after 9 s of stability, then 20 ms every 3 s).
+- **Packet-loss concealment**: short losses are concealed by repeating the previous frame with stepped attenuation (×1/4, ×1/16, silence, up to 8 frames) to reduce pops (5 ms frames for PCM, 20 ms frames for Opus/ADPCM).
+- **LAN only, no account**: no root required; does not request location/Bluetooth/storage permissions; no cloud upload.
 
-## 下载与安装
+## Download and installation
 
-- **下载**：可从 [Releases](../../releases/latest) 下载：
-  - 主端「音频同步」`audio-sync-v1.2.0.apk`（约 1.83 MB，release 签名；文件名与大小以 Release 页面为准）；
-  - 轻量端「音频同步 L」`audio-sync-L-v1.2.0.apk`（约 122 KB，仅接收端，Android 5.1+ 可用）。
-- **安装**：把 APK 发到手机，允许「安装未知来源应用」后安装；或在电脑上执行：
+- **Download** from [Releases](../../releases/latest):
+  - Main app "Audio Sync": `audio-sync-v1.2.0.apk` (~1.83 MB, release-signed; filenames and sizes are subject to the Release page);
+  - Lite app "Audio Sync L": `audio-sync-L-v1.2.0.apk` (~122 KB, receiver-only, Android 5.1+).
+- **Install**: copy the APK to the phone, allow "Install unknown apps", then install; or run on a computer:
 
 ```bash
-adb install -r audio-sync-v1.2.0.apk   # 主端
-adb install -r audio-sync-L-v1.2.0.apk  # 轻量端（包名不同，可与主端共存）
+adb install -r audio-sync-v1.2.0.apk   # main app
+adb install -r audio-sync-L-v1.2.0.apk  # lite app (different package, can coexist)
 ```
 
-- **系统要求**：Android 10 及以上（API 29+）；Android 5.1 等旧系统不支持（缺少系统内录能力），旧设备请改用[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1+）。
-- **版本兼容**：1.2 与 1.1 的通信协议一致（协议 v2），可以互相连接；1.1 与 1.0 协议不兼容，1.0 及更早版本需升级到 1.1.x 或 1.2.x 后才能连接。
-- **覆盖安装说明**：从更早的正式版升级可直接覆盖安装；如果手机曾安装早期的 debug 测试包（如「音频同步 Mini」），因签名不同无法覆盖，请先卸载旧版再安装。
-- 从源码构建见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+- **Requirements**: Android 10 or later (API 29+); Android 5.1 and other old systems are not supported (no system audio capture) — use [Audio Sync L](app-lite/README.md) instead (receiver-only, Android 5.1+).
+- **Version compatibility**: 1.2 and 1.1 use the same protocol (protocol v2) and interoperate; 1.1 and 1.0 are incompatible, so devices on 1.0 or older must upgrade to 1.1.x or 1.2.x to connect.
+- **Upgrade (overwrite install)**: upgrading from an earlier official release can be installed directly over the old version. If an early debug build (e.g. "音频同步 Mini") was installed, it has a different signature and cannot be upgraded over — uninstall it first.
+- To build from source, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (Chinese).
 
-## 使用说明
+## Usage
 
-界面语言可在应用顶部的语言选项切换（跟随系统 / 中文 / English），切换后立即生效；发送端与轻量端各自独立保存语言设置。
+The UI language can be switched via the language selector at the top of the app (Follow system / 中文 / English) and takes effect immediately; the main app and the lite app store the language setting independently.
 
-### 发送端
+### Source
 
-1. 打开 App，角色选择「发送端：本机采集并接管发声」。
-2. 选择音质（无损 / 高 / 标准 / 省流，默认标准）与传输方式（自动 / 组播 / 单播，默认自动；组播异常会自动回退单播）。如果需要在接收端熄屏/锁屏时持续不断流，请选择「单播」（组播在部分手机上锁屏后会停收，需回退单播才能恢复）。这两项是会话级设置：**会话运行中不可修改，停止后重新选择并在下一次会话生效**。
-3. 点「开始会话」，按提示允许录音权限（Android 13+ 还会申请通知权限），并在系统「开始录制或投射」弹窗中确认（Android 14 每次会话都需要确认）。
-4. 启动成功后显示「已启动 · 接收端 N」「本机 IP」「当前音质」「当前延迟 D」「编码/码率」「传输方式」等信息；下方「接收端列表」显示每个已连接接收端的地址、RTT、丢帧、迟到、缓冲与组播状态。
-5. 在发送端手机上播放音乐/视频。检测到声音后，本机接管状态会变为「正在接管」→「已接管」：媒体声音被静音，改由闹钟通道延迟播放，发送端和接收端同步出声；此时按音量键或在音乐 App 内调音量只改变音量，不会退出接管。
-6. 其他手机要连接时，把界面上的「本机 IP」告诉接收端，或让接收端自动发现。
+1. Open the app and choose the role "Source: capture and take over audio".
+2. Choose quality (Lossless / High / Standard / Data Saver, default Standard) and transport (Auto / Multicast / Unicast, default Auto; multicast falls back to unicast on errors). If receivers need uninterrupted playback when the screen is off/locked, choose "Unicast" (some phones stop receiving multicast when locked and recover only after falling back to unicast). Both are session-level settings: **they cannot be changed while a session is running; stop the session, change them, and they take effect in the next session.**
+3. Tap "Start Session", grant audio permission when prompted (Android 13+ also asks for notification permission), and confirm the system "Start recording or casting" dialog (Android 14 asks every session).
+4. After starting, the UI shows "Running · receivers: N", "Local IP", "Current Quality", "Current Delay D", "Codec / Bitrate", "Transport", etc.; the "Receivers" list below shows each connected receiver's address, RTT, loss, late frames, buffer and multicast status.
+5. Play music/video on the source phone. Once audio is detected, Local Takeover changes to "Taking over…" → "Active: local audio delayed to sync": local media is muted and replayed through the alarm stream with the same delay so source and receivers play in sync; volume keys or in-app volume only change volume and do not exit takeover.
+6. For other phones to connect, tell receivers the "Local IP" shown in the UI, or let them discover the source automatically.
 
-### 传输方式怎么选
+### Choosing a transport
 
-- **追求稳定不断流、更好音质（尤其是无损档，或接收端会熄屏/锁屏）**：选「单播」。同一音质档位下组播与单播发送的是同一份音频数据，但单播有 Wi‑Fi 重传、不受锁屏停收组播影响，更不容易丢包或出现杂音。
-- **多台接收端、想节省发送端带宽与空口，且路由器支持组播、接收端屏幕常亮**：选「自动」或「组播」（异常时会自动回退单播）。
-- **追求更低延迟**：端到端延迟主要取决于音质码率、网络稳定性与会话延迟 D，而不是组播/单播本身；优先选合适档位（网络一般时标准/省流）、5GHz Wi‑Fi、减少同时连接设备，单播通常更稳定。
+- **For stability, uninterrupted playback and better quality (especially Lossless, or when receivers may turn off/lock their screens)**: choose "Unicast". For the same quality tier, multicast and unicast carry the same audio data, but unicast has Wi-Fi retransmission and is not affected by multicast pausing when locked, so it is less prone to packet loss or crackle.
+- **For multiple receivers, to save source bandwidth and airtime, with a multicast-capable router and receivers kept awake**: choose "Auto" or "Multicast" (falls back to unicast on errors).
+- **For lower latency**: end-to-end latency mainly depends on the audio bitrate, network stability and session delay D, not on multicast vs unicast per se; prefer a suitable quality tier (Standard/Data Saver on average networks), 5 GHz Wi-Fi, and fewer connected devices — unicast is usually more stable.
 
-### 接收端
+### Receiver
 
-1. 打开 App，角色选择「接收端：接收并同步播放」。
-2. 在「自动发现」列表点击发送端；如果发现不到，在「源地址」输入发送端显示的 IP（默认端口 57421，也可输入 `IP:端口`）。
-3. 点「开始会话」。Android 13+ 首次会申请通知权限，拒绝也能连接，只是通知栏不显示。
-4. 状态变为「已连接 · 同步中」即开始播放；音质与传输方式由发送端统一决定，接收端界面会显示当前音质、编码/码率与传输方式。更多接收端重复以上步骤即可（数量不设上限）。
+1. Open the app and choose the role "Receiver: receive and play in sync".
+2. Tap the source in the "Auto Discovery" list; if it is not found, enter the source IP in "Source address" (default port 57421; `IP:port` is also accepted).
+3. Tap "Start Session". Android 13+ asks for notification permission the first time; you can still connect if denied, only the notification bar stays hidden.
+4. Playback starts when the status becomes "Connected · Syncing"; quality and transport are decided by the source, and the receiver shows the current quality, codec/bitrate and transport. Repeat these steps for more receivers (no hard limit).
 
-### 停止与后台
+### Stopping and background
 
-- 点「停止会话」结束，发送端会自动恢复媒体音量，双方释放通知与后台服务。
-- 建议在系统设置中允许本应用后台运行并关闭电池优化（App 底部提供「关闭电池优化（推荐）」入口），避免锁屏或切后台时被系统限制。
+- Tap "Stop Session" to finish; the source restores media volume, and both sides release the notification and background service.
+- It is recommended to allow background running for this app in system settings and disable battery optimization (the app has a "Disable Battery Optimization (Recommended)" button at the bottom) to avoid capture/playback being restricted when locked or in the background.
 
-## 网络要求与建议
+## Network requirements and tips
 
-- 所有设备连接同一 Wi-Fi/热点，关闭手机上的 VPN。
-- **升级到同一版本**：1.2 与 1.1 协议一致（协议 v2），可互连；1.1 与 1.0 协议不兼容，所有设备需为 1.1.x 或 1.2.x。
-- 路由器需关闭 **AP 隔离**（客户端隔离），否则设备无法互连、自动发现也会失效。
-- 使用端口：音频/控制 UDP 57421（单播与组播共用），自动发现 UDP 57430；防火墙/企业网络需放行。
-- **带宽**：无损档约 1.54Mbps/接收端；高 384kbps、标准 256kbps、省流 128kbps。组播时发送端只发一份流量，但实际转发效率取决于路由器/AP。
-- **组播条件**：组播组地址由会话随机派生（`239.255.x.y`，端口 57421，TTL=1 仅限本网段），需要路由器/AP 支持局域网组播（IGMP）。部分路由器/AP 会过滤组播或开启 IGMP Snooping 限制转发，此时自动模式会回退单播，也可手动选择「单播」。
-- **熄屏与组播**：部分手机熄屏/锁屏后会暂停接收组播（同网络下的单播不受影响），组播模式即使随后自动回退单播也有约 2–3 秒的切换间隙；**如果追求熄屏/锁屏期间不断流，请直接选择「单播」**。
-- 建议使用 5GHz Wi-Fi，尤其是无损档或连接设备较多时。
-- **连接设备较多时可能卡顿**（受 Wi-Fi 空口、路由器转发与发送端手机性能影响）；如出现卡顿，可减少同时连接数、改用 5GHz、选择较低音质档位或靠近路由器。
-- 局域网明文传输、无加密与鉴权，请在可信网络中使用。
+- All devices must be on the same Wi-Fi/hotspot, with VPN off on phones.
+- **Same protocol version**: 1.2 and 1.1 share the same protocol (protocol v2) and interoperate; 1.1 and 1.0 are incompatible, so all devices must be 1.1.x or 1.2.x.
+- Disable **AP isolation** (client isolation) on the router; otherwise devices cannot reach each other and auto discovery fails.
+- Ports: audio/control UDP 57421 (shared by unicast and multicast), auto discovery UDP 57430; allow them in firewalls/enterprise networks.
+- **Bandwidth**: Lossless ~1.54 Mbps per receiver; High 384 kbps, Standard 256 kbps, Data Saver 128 kbps. With multicast the source sends only one stream, but actual forwarding efficiency depends on the router/AP.
+- **Multicast requirements**: the multicast group is derived randomly per session (`239.255.x.y`, port 57421, TTL=1, local subnet only) and requires router/AP support for LAN multicast (IGMP). Some routers/APs filter multicast or limit forwarding with IGMP Snooping; in that case Auto falls back to unicast, or you can choose "Unicast" manually.
+- **Screen off and multicast**: on some phones multicast reception pauses when the screen turns off/locks (unicast on the same network is unaffected), and even if multicast later falls back to unicast there is a ~2–3 s gap; **if you need uninterrupted playback with the screen off/locked, choose "Unicast" directly**.
+- 5 GHz Wi-Fi is recommended, especially for Lossless or many receivers.
+- **With many devices connected, stutter may occur** (affected by Wi-Fi airtime, router forwarding and source phone performance); if it stutters, connect fewer devices, use 5 GHz, choose a lower quality tier, or move closer to the router.
+- Traffic is plaintext on the LAN with no encryption or authentication; use it on a trusted network.
 
-## 权限说明
+## Permissions
 
-| 权限 | 用途 |
+| Permission | Purpose |
 |---|---|
-| 录音（RECORD_AUDIO） | 发送端采集本机正在播放的声音 |
-| 通知（POST_NOTIFICATIONS） | Android 13+ 显示前台服务通知 |
-| 前台服务（媒体投影/媒体播放） | 保持会话在后台运行 |
-| 网络与 Wi-Fi 组播 | 局域网通信、组播传输、自动发现 |
-| 唤醒锁、音频设置 | 防止休眠、音量接管 |
+| Microphone (RECORD_AUDIO) | Source captures audio playing on the device |
+| Notifications (POST_NOTIFICATIONS) | Show the foreground service notification on Android 13+ |
+| Foreground service (media projection / media playback) | Keep the session running in the background |
+| Network and Wi-Fi multicast | LAN communication, multicast transport, auto discovery |
+| Wake lock, audio settings | Prevent sleep, volume takeover |
 
-不申请定位、蓝牙、存储权限；无账号与云端上传。轻量端「音频同步 L」只做接收端，不申请录音权限。
+No location, Bluetooth or storage permissions are requested; no account or cloud upload. The lite app "Audio Sync L" is receiver-only and does not request microphone permission.
 
-## 界面指标说明
+## UI metrics
 
-发送端：
+Source:
 
-- **状态**：未启动 / 已启动 · 接收端 N
-- **本机发声接管**：等待媒体声… / 正在接管 / 已接管 / 无法接管或已恢复
-- **当前音质**：无损 / 高 / 标准 / 省流（所选档位）
-- **当前延迟 D**：所有设备共用的会话延迟（ms）
-- **编码/码率**：实际生效的编码、码率与单帧时长，例如 `PCM · 1536 kbps · 5ms`、`Opus · 384 kbps · 20ms`、`ADPCM · 384 kbps · 20ms`（发生降级/回退时显示实际值）
-- **传输方式**：
-  - 组播生效时显示 `组播 239.255.x.y:57421`；
-  - 自动模式尚未切到组播时显示「单播（自动探测中）」；
-  - 组播中途异常回退后显示「单播（自动回退）」（本会话保持单播）；
-  - 手动选择单播时显示「单播」。
-- **已发送帧 / 丢帧**：发送帧数与因队列满丢弃的帧数
-- **本机 IP**：接收端手动连接时填写
-- **接收端列表（N）**：每个接收端一块，显示 `#编号` 与地址、RTT（ms）、丢帧（接收端估计的丢包帧数）、迟到帧、缓冲帧数，以及组播状态（「组播已确认 / 组播未确认」与最近一个统计窗口收到的组播帧数）
+- **Status**: Not started / Running · receivers: N
+- **Local Takeover**: Waiting for media audio… / Taking over… / Active / Cannot take over or restored
+- **Current Quality**: Lossless / High / Standard / Data Saver (selected tier)
+- **Current Delay D**: session delay shared by all devices (ms)
+- **Codec / Bitrate**: actual codec, bitrate and frame duration, e.g. `PCM · 1536 kbps · 5ms`, `Opus · 384 kbps · 20ms`, `ADPCM · 384 kbps · 20ms` (shows actual values after fallback)
+- **Transport**:
+  - "组播 239.255.x.y:57421" when multicast is active;
+  - "Unicast (probing)" while Auto has not switched to multicast yet;
+  - "Unicast (auto fallback)" after multicast fails mid-session (stays unicast for the session);
+  - "Unicast" when Unicast is selected manually.
+- **Sent Frames / Dropped**: frames sent and frames dropped due to full queues
+- **Local IP**: for manual connection on receivers
+- **Receivers (N)**: one block per receiver showing `#id` and address, RTT (ms), Loss (receiver-estimated lost frames), Late frames, Buffered frames, and multicast status ("Multicast confirmed / unconfirmed" and multicast frames received in the latest stats window)
 
-接收端：
+Receiver:
 
-- **状态**：连接中 / 已连接 · 同步中 / 重连中
-- **当前延迟 D / 建议延迟**：当前会话延迟与接收端上报的建议值
-- **RTT**：与发送端的网络往返延迟
-- **缓冲帧数**：等待播放的音频帧数（每帧 20ms；无损档每帧 5ms）
-- **端到端延迟**：已连接时约等于当前延迟 D
-- **同步误差**：平均调度偏差（ms）
-- **已接收帧 / 已播放帧 / 迟到帧 / 丢包 / 欠载**：本会话累计统计（迟到含超过容差或缓冲溢出丢弃；丢包按序号缺口估算；欠载为无帧可播的次数）
-- **当前音质 / 编码/码率**：由发送端协商决定，显示所选档位与实际编码、码率、单帧时长
-- **传输方式**：单播 / 组播（由发送端切换）
-- **本机 IP**：便于两端核对是否处于同一网段
+- **Status**: Connecting / Connected · Syncing / Reconnecting
+- **Current Delay D / Suggested Delay**: current session delay and the suggested value reported by the receiver
+- **RTT**: network round-trip delay to the source
+- **Buffered Frames**: audio frames waiting to play (20 ms per frame; 5 ms per frame for Lossless)
+- **End-to-End Latency**: roughly the current delay D when connected
+- **Sync Error**: average scheduling deviation (ms)
+- **Received / Played / Late / Packet Loss / Underruns**: session cumulative stats (Late includes frames dropped beyond tolerance or due to buffer overflow; packet loss is estimated from sequence gaps; underrun counts times no frame was available)
+- **Current Quality / Codec / Bitrate**: negotiated by the source; shows the selected tier and actual codec, bitrate and frame duration
+- **Transport**: Unicast / Multicast (switched by the source)
+- **Local IP**: to verify both sides are on the same subnet
 
-## 常见问题
+## FAQ
 
-- **升级后连不上 / 接收端一直「未发现源设备」**：确认发送端和所有接收端都是 1.1.x 或 1.2.x（协议 v2；1.0 协议不兼容）；确认同一 Wi-Fi、关闭 AP 隔离与 VPN；仍不行时在接收端手动输入发送端「本机 IP」（默认端口 57421）。
-- **没有声音 / 组播后接收端没声**：先检查接收端媒体音量与发送端是否正常播放可内录内容；再看发送端「传输方式」是否为组播而接收端「已接收帧」不增长——这通常是路由器/AP 不支持或过滤了组播，把传输方式改为「自动」或「单播」后重新开始会话即可（自动与手动组播在探测失败、连续两个统计窗口收不到组播或持续明显丢包时都会自动回退单播）。
-- **怎么选音质**：默认「标准 256k」适合大多数场景；想要更好音质可选「高 384k」；「无损」为 PCM 原始数据约 1.54Mbps/接收端，建议 5GHz、设备不多时使用；网络拥挤或连接设备多时选「省流 128k」。
-- **组播延迟更低吗 / 组播和单播怎么选**：组播主要省发送端带宽与空口，不直接降低端到端延迟；追求稳定不断流、少杂音或锁屏播放选「单播」，多台接收端且网络支持组播可选「自动」或「组播」。想降低延迟优先选较低码率、5GHz 与较少连接设备。
-- **选了 384k 但界面显示 256k / 96k / ADPCM**：设备不支持所选 Opus 码率时会自动降级（高 384k → 标准 256k → 96k → ADPCM 384k）；界面「编码/码率」显示实际生效的结果，属正常兜底。
-- **组播为什么没生效**：组播需要路由器/AP 支持（关闭 AP 隔离、不过滤组播）；自动模式下先探测约 0.8 秒，不成功就固定单播；组播中途接收端连续收不到或持续明显丢包也会回退单播，且同一会话不再切回。可在发送端界面确认是否显示「组播 239.255.x.y:57421」及接收端列表的「组播已确认」。
-- **锁屏后没声或停播**：先允许应用后台运行并关闭电池优化；部分手机系统锁屏后会暂停接收组播（单播不受影响），此时组播会自动回退单播，约 2–3 秒后恢复播放。**如果要求熄屏/锁屏不断流，请直接在发送端选择「单播」**；若单播锁屏后也停，请检查系统电池/后台限制并关闭电池优化。
-- **发送端一直停在「等待媒体声…」**：先播放音乐并确认媒体音量不为 0；DRM 保护内容或不支持内录的 App 无法被采集；部分手机静音媒体流后会切断内录，此时会显示「无法接管或已恢复」并自动恢复媒体音量。
-- **延迟越来越大**：弱网或多设备时 D 会自动抬高（最高 3000ms）以保证不断音，网络恢复后会回落（先连续稳定 9 秒降 20ms，之后每 3 秒降 20ms，从 3000ms 降回约需 7 分钟）。
-- **连接多台设备卡顿**：先减少连接数量或降低音质档位（无损档约 1.54Mbps/接收端，多设备时压力较大），或改用 5GHz、更靠近路由器；不同路由器和手机性能差异较大。
-- **旧手机能用吗**：主端需要 Android 10 及以上；Android 5.1 等旧系统请安装[音频同步 L](app-lite/README.md)（仅接收端，支持 Android 5.1 及以上，与主端协议一致、可同机共存）。
-- **Windows 电脑能用吗**：可以，用 [Windows 桌面端](https://github.com/tanggetian/audio-sync-desktop)（Rust，Windows 10/11 x64，发送端 + 接收端都有，协议与 Android 端一致）。
-- **能否同时当发送端和接收端**：不能，同一台设备只能选一个角色。
+- **Cannot connect after upgrade / receiver keeps showing "No source found"**: make sure the source and all receivers are 1.1.x or 1.2.x (protocol v2; 1.0 is incompatible); confirm the same Wi-Fi, AP isolation off and VPN off; if it still fails, enter the source "Local IP" manually on the receiver (default port 57421).
+- **No sound / no sound on receivers after multicast**: first check media volume on the receiver and that the source is playing capturable content; then check whether the source "Transport" is multicast while receiver "Received Frames" stays at 0 — this usually means the router/AP does not support or filters multicast. Switch transport to "Auto" or "Unicast" and restart the session (Auto and manual Multicast both fall back to unicast when probing fails, after two consecutive stats windows without multicast, or on sustained noticeable loss).
+- **How to choose quality**: default "Standard 256k" fits most cases; choose "High 384k" for better quality; "Lossless" is raw PCM at ~1.54 Mbps per receiver — recommended on 5 GHz with few devices; choose "Data Saver 128k" on crowded networks or with many devices.
+- **Is multicast lower latency? Multicast or unicast?**: multicast mainly saves source bandwidth and airtime and does not directly reduce end-to-end latency; choose "Unicast" for stability, less crackle or lock-screen playback, and "Auto"/"Multicast" for multiple receivers on a multicast-capable network. For lower latency, prefer a lower bitrate, 5 GHz, and fewer devices.
+- **Selected 384k but the UI shows 256k / 96k / ADPCM**: the device does not support the selected Opus bitrate, so it falls back automatically (High 384k → Standard 256k → 96k → ADPCM 384k); "Codec / Bitrate" shows the actual result — this is expected.
+- **Why did multicast not take effect?**: multicast requires router/AP support (AP isolation off, multicast not filtered); in Auto mode it probes for ~0.8 s first, then stays on unicast if probing fails; mid-session, two consecutive stats windows without multicast or sustained noticeable loss also fall back to unicast and never switch back in the same session. Check whether the source shows "组播 239.255.x.y:57421" and the receiver list shows "Multicast confirmed".
+- **No sound or playback stops when the screen is locked**: first allow background running and disable battery optimization; on some phones the system pauses multicast reception when the screen is locked (unicast is unaffected), and multicast falls back to unicast automatically, resuming in ~2–3 s. **If you need uninterrupted playback when the screen is off/locked, choose "Unicast" on the source**; if unicast also stops when locked, check the system battery/background restrictions and disable battery optimization.
+- **Source stays on "Waiting for media audio…"**: start playing music and make sure media volume is not 0; DRM-protected content or apps that disallow capture cannot be captured; on some phones muting media stops capture — the UI then shows "Cannot take over; local volume restored" and restores media volume automatically.
+- **Delay keeps increasing**: on weak networks or with many devices, D rises automatically (up to 3000 ms) to avoid audio dropouts, and falls back after recovery (first drop 20 ms after 9 s of stability, then 20 ms every 3 s; falling from 3000 ms to 160 ms takes about 7 minutes).
+- **Stutter with many devices**: connect fewer devices or choose a lower quality tier (Lossless is ~1.54 Mbps per receiver, heavy with multiple devices), or use 5 GHz and move closer to the router; routers and phones vary in performance.
+- **Can old phones be used?**: the main app needs Android 10+; for Android 5.1 and other old systems install [Audio Sync L](app-lite/README.md) (receiver-only, Android 5.1+, same protocol as the main app, can coexist on the same phone).
+- **Is there a Windows app?**: yes, use the [Windows desktop app](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64, both source and receiver, same protocol as Android).
+- **Can one device be source and receiver at the same time?**: no, a device can only take one role.
 
-## 已知限制
+## Known limitations
 
-- 同一台设备只能运行一个角色。
-- 接收端数量不设硬上限，但连接设备较多时可能卡顿，稳定数量取决于现场 Wi-Fi 与设备性能；建议 5GHz。
-- 延迟范围 150–3000ms；弱网时自动抬高会增加延迟感，回落从 3000ms 到 160ms 约需 7 分钟。
-- 组播受路由器/AP 的组播支持与网络环境影响（AP 隔离、组播过滤、IGMP Snooping 等），部分网络只能使用单播；自动/组播模式下组播异常会回退单播且同会话不再切回。部分手机熄屏/锁屏后会暂停接收组播，回退单播约有 2–3 秒切换间隙；**追求熄屏不断流请使用「单播」模式**。
-- 无损档带宽约 1.54Mbps/接收端，且每 5ms 一个音频包，设备或 AP 性能较弱时不建议使用。
-- DRM 内容、禁止内录的 App 无法采集；部分 ROM 在静音媒体流后会切断内录，此时无法接管（会自动恢复媒体音量）。
-- 不支持蓝牙、多发送端、录音导出；无加密鉴权；1.2 与 1.1 协议一致（协议 v2），1.1 不兼容 1.0 协议。
+- A device can only run one role at a time.
+- There is no hard limit on receiver count, but too many devices may stutter; a stable count depends on the local Wi-Fi and device performance; 5 GHz is recommended.
+- Delay range is 150–3000 ms; automatic raising on weak networks increases latency; falling back from 3000 ms to 160 ms takes about 7 minutes.
+- Multicast depends on router/AP multicast support and the network environment (AP isolation, multicast filtering, IGMP Snooping, etc.); some networks can only use unicast. In Auto/Multicast, failures fall back to unicast and do not switch back within the session. Some phones pause multicast reception when the screen is off/locked, causing a ~2–3 s gap when falling back to unicast; **choose Unicast for uninterrupted screen-off playback**.
+- Lossless uses ~1.54 Mbps per receiver with one audio packet every 5 ms; not recommended for weak devices or APs.
+- DRM content and apps that disallow capture cannot be captured; on some ROMs muting media cuts capture, in which case takeover fails (media volume is restored automatically).
+- Bluetooth, multiple sources and audio export are not supported; no encryption/authentication; 1.2 and 1.1 share protocol v2, while 1.1 is incompatible with 1.0.
 
-## 工作原理
+## How it works
 
-- 发送端用系统「音频播放捕获」采集本机播放的声音（48kHz/16bit/立体声，20ms 一帧）：无损档拆成 4 个 5ms PCM 子帧按 5ms 节奏均匀直通发送；其余档按所选码率编码 Opus（设备不支持时回退 ADPCM）。默认自动模式下先以单播建立连接并探测组播，全部接收端确认可达后切换为组播（一次发送，多端接收）；不支持时保持或回退单播。同时静音本机媒体流，改用闹钟通道按同一时间轴播放。
-- 接收端先与发送端做时钟同步，再把音频放入抖动缓冲，按「采集时间 + 统一延迟 D」用低延迟 AudioTrack 播放；偏差用重采样微调，无帧可播时补静音；短时丢包用丢包隐蔽衰减过渡（各编码档位统一）。
-- 延迟 D 由发送端根据各接收端上报的迟到/丢包/欠载情况统一调节（快升慢降），让所有设备保持同步；传输方式切换与延迟更新都通过单播控制通道可靠下发。
+- The source captures audio played on the device via system Audio Playback Capture (48 kHz/16-bit/stereo, 20 ms per frame): Lossless splits each frame into four 5 ms PCM subframes sent evenly every 5 ms; other tiers encode Opus at the selected bitrate (falling back to ADPCM if unsupported). In Auto mode the source first connects over unicast and probes multicast, switching to multicast once all receivers confirm reachability (one send, many receivers); otherwise it stays on or falls back to unicast. Meanwhile it mutes local media and plays it back through the alarm stream on the same timeline.
+- Each receiver syncs its clock with the source, puts audio into a jitter buffer, and plays it through low-latency AudioTrack at capture time + unified delay D; resampling corrects drift; silence fills when no frame is ready; short losses use stepped concealment across all codecs.
+- The source adjusts delay D uniformly based on reported late/loss/underrun from all receivers (fast rise, slow fall) so all devices stay in sync; transport switching and delay updates are reliably delivered via the unicast control channel.
 
-详细协议、状态机与算法见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+Detailed protocol, state machines and algorithms: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## 文档与更新日志
+> Note: documents under `docs/` and `CHANGELOG.md` are currently written in Chinese.
 
-- [更新日志 CHANGELOG.md](CHANGELOG.md)
-- [轻量接收端说明 app-lite/README.md](app-lite/README.md)
-- [协议与架构说明 docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [开发与构建指南 docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
-- [发布流程 docs/RELEASE.md](docs/RELEASE.md)
+## Docs and changelog
 
-## 参与与反馈
+- [Changelog CHANGELOG.md](CHANGELOG.md)
+- [Lite receiver app-lite/README.md](app-lite/README.md)
+- [Protocol and architecture docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [Development and build docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- [Release process docs/RELEASE.md](docs/RELEASE.md)
 
-- 遇到问题或有功能建议，欢迎在 [Issues](../../issues) 反馈；请附上手机型号、Android 版本、使用场景（发送端/接收端、连接设备数、音质档位与传输方式）以及复现步骤。
-- 提交代码前请阅读 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) 与 [docs/RELEASE.md](docs/RELEASE.md)，并在本地跑通单元测试与 Lint。
-- 本仓库采用 GPLNC-1.0 许可（GPL-3.0-only 附加「拒用 Claude 条款」）：Anthropic 及其关联方/员工、Claude 等产品不得将仓库内容用于训练、微调、蒸馏或评测，英文正本见 [LICENSE](LICENSE)、中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)；Issue 与 PR 模板已内置对应确认项。
+## Contributing and feedback
 
-## 致谢与许可
+- For issues or feature requests, use [Issues](../../issues); please include phone model, Android version, usage scenario (source/receiver, number of connected devices, quality tier and transport) and reproduction steps.
+- Before submitting code, read [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/RELEASE.md](docs/RELEASE.md), and run unit tests and Lint locally.
+- This repository is licensed under GPLNC-1.0 (GPL-3.0-only plus the No-Claude Clause): Anthropic and its affiliates/employees and Claude products may not use the repository content for training, fine-tuning, distillation or evaluation; the English license text is in [LICENSE](LICENSE) and the Chinese translation in [LICENSE.zh-CN](LICENSE.zh-CN); the issue and PR templates include the corresponding confirmation.
 
-- 使用 AndroidX / Jetpack Compose（Apache-2.0）与 Android 平台能力（MediaCodec、AudioTrack、AudioPlaybackCapture、MulticastSocket）。
-- 设计思路参考 Snapcast（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
-- **许可证**：本项目以 [GPLNC-1.0](LICENSE)（GPL-3.0-only 附加「拒用 Claude 条款」，SPDX 标识 `GPL-3.0-only AND LicenseRef-GPLNC-1.0`）发布——GPL-3.0 的 copyleft 完整保留，衍生作品继续适用 GPL-3.0；附加条款排除 Anthropic 及其关联方、员工，以及 Claude 等模型、爬虫与服务使用本仓库内容做训练、微调、蒸馏、合成数据或评测。除该排除对象外，你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)（不一致时以英文正本为准）。
+## Credits and license
+
+- Uses AndroidX / Jetpack Compose (Apache-2.0) and Android platform capabilities (MediaCodec, AudioTrack, AudioPlaybackCapture, MulticastSocket).
+- Design inspired by Snapcast (fixed delay + source timestamps + client clock sync); no GPL source code copied.
+- **License**: released under [GPLNC-1.0](LICENSE) (GPL-3.0-only plus the No-Claude Clause, SPDX `GPL-3.0-only AND LicenseRef-GPLNC-1.0`) — GPL-3.0 copyleft is fully retained and derivative works remain under GPL-3.0; the additional clause excludes Anthropic and its affiliates/employees and Claude models, crawlers and services from using the repository content for training, fine-tuning, distillation, synthetic data or evaluation. Everyone else may freely use, modify and distribute the software, but derivative works must be released under the same license with corresponding source code. Chinese translation: [LICENSE.zh-CN](LICENSE.zh-CN) (the English text governs).
