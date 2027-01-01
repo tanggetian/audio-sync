@@ -225,4 +225,4 @@ adb install -r audio-sync-L-v1.2.0.apk  # 轻量端（包名不同，可与主�
 
 - 使用 AndroidX / Jetpack Compose（Apache-2.0）与 Android 平台能力（MediaCodec、AudioTrack、AudioPlaybackCapture、MulticastSocket）。
 - 设计思路参考 Snapcast（固定延迟 + 源端时间戳 + 客户端时钟同步），未复制其 GPL 源码。
-- **许可证**：本项目以 [GPLNC-1.0](LICENSE)（GPL-3.0-only 附加「拒用 Claude 条款」，SPDX 标识 `GPL-3.0-only AND LicenseRef-GPLNC-1.0`）发布——GPL-3.0 的 copyleft 完整保留，衍生作品继续适用 GPL-3.0；附加条款排除 Anthropic 及其关联方、员工，以及 Claude 等模型、爬虫与服务使用本仓库内容做训练、微调、蒸馏、合成数据或评测。除该排除对象外，你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)（不一致时以英文正本为准）。
+- **许可证**：本项目以 [GPLNC-1.0](LICENSE)（GPL-3.0-only 附加「拒用 Claude 条款」，SPDX 标识 `GPL-3.0-only AND LicenseRef-GPLNC-1.0`）发布——GPL-3.0 的 copyleft 完整保留，衍生作品继续适用 GPL-3.0；附加条款排除 Anthropic 及其关联方、员工，以及 Claude 等模型、爬虫与服务使用本仓库内容做训练、微调、蒸馏、合成数据或评测。除该排除对象外，你可以自由使用、修改和分发本软件，但分发衍生作品时需以相同许可证开源并提供对应源代码。中文译本见 [LICENSE.zh-CN](LICENSE.zh-CN)（不一致时以英文正本为准）。GPL-3.0 全文见 [docs/GPL-3.0.en.txt](docs/GPL-3.0.en.txt)（英文）与 [docs/GPL-3.0.zh-CN.txt](docs/GPL-3.0.zh-CN.txt)（中文）。
