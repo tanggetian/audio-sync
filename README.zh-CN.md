@@ -16,9 +16,9 @@
 另有 **Windows 桌面端**：[Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop)（Rust，Windows 10/11 x64，发送端 + 接收端，与 Android 端同一套协议 v2，可与手机互连）。
 
 <p align="center">
-  <img src="docs/images/source.png" width="320" alt="发送端界面" />
+  <img src="docs/images/source.zh-CN.png" width="320" alt="发送端界面" />
   &nbsp;&nbsp;&nbsp;
-  <img src="docs/images/receiver.png" width="320" alt="接收端界面" />
+  <img src="docs/images/receiver.zh-CN.png" width="320" alt="接收端界面" />
 </p>
 <p align="center"><sub>发送端（左）与接收端（右）界面</sub></p>
 
