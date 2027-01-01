@@ -13,7 +13,7 @@ LAN Wi-Fi audio sync for Android: one phone acts as the source and streams the a
 
 > 局域网 Wi‑Fi 音频同步 Android App：一台手机作为发送端，把本机正在播放的声音同步发送给多台接收端手机，让所有设备一起出声。
 
-There is also a **Windows desktop app**: [Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64, source + receiver, same protocol v2, interoperable with Android).
+There is also a **Windows / Linux desktop app**: [Audio Sync for desktop](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64 and Linux x86_64, source + receiver, same protocol v2, interoperable with Android).
 
 <p align="center">
   <img src="docs/images/source.png" width="320" alt="Source screen" />
@@ -34,7 +34,7 @@ This repository contains two standalone apps that share the same protocol and sy
 - For old phones (Android 5.1–9), use [Audio Sync L](app-lite/README.md): it shares the same protocol implementation, has a different package name, and can coexist with the main app on the same phone.
 - Newer phones can use "Audio Sync" directly; it has both source and receiver roles.
 - Both apps use the exact same audio protocol (protocol v2) and can connect to each other.
-- The **Windows desktop app** lives in a separate repository, [tanggetian/audio-sync-desktop](https://github.com/tanggetian/audio-sync-desktop); it also supports source and receiver and can connect to Android devices.
+- The **Windows / Linux desktop app** lives in a separate repository, [tanggetian/audio-sync-desktop](https://github.com/tanggetian/audio-sync-desktop); it supports Windows 10/11 x64 and Linux x86_64 (PulseAudio / PipeWire), has both source and receiver roles, and can connect to Android devices.
 
 ## Contents
 
@@ -186,7 +186,7 @@ Receiver:
 - **Delay keeps increasing**: on weak networks or with many devices, D rises automatically (up to 3000 ms) to avoid audio dropouts, and falls back after recovery (first drop 20 ms after 9 s of stability, then 20 ms every 3 s; falling from 3000 ms to 160 ms takes about 7 minutes).
 - **Stutter with many devices**: connect fewer devices or choose a lower quality tier (Lossless is ~1.54 Mbps per receiver, heavy with multiple devices), or use 5 GHz and move closer to the router; routers and phones vary in performance.
 - **Can old phones be used?**: the main app needs Android 10+; for Android 5.1 and other old systems install [Audio Sync L](app-lite/README.md) (receiver-only, Android 5.1+, same protocol as the main app, can coexist on the same phone).
-- **Is there a Windows app?**: yes, use the [Windows desktop app](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64, both source and receiver, same protocol as Android).
+- **Is there a Windows or Linux app?**: yes, use the [desktop app](https://github.com/tanggetian/audio-sync-desktop) (Rust, Windows 10/11 x64 and Linux x86_64; both source and receiver, same protocol as Android; Windows ships as a single .exe, Linux has tar.gz / deb / rpm / AppImage / Arch / Flatpak packages).
 - **Can one device be source and receiver at the same time?**: no, a device can only take one role.
 
 ## Known limitations
